@@ -1,6 +1,21 @@
 import Foundation
 
 enum DisplayFormatters {
+    static func limitDuration(_ minutes: Double?, fallback: String) -> String {
+        guard let minutes, minutes > 0, minutes < 1e9 else { return fallback }
+        if minutes == 10080 { return "Week" }
+        if minutes.truncatingRemainder(dividingBy: 1440) == 0 { return "\(Int(minutes / 1440))d" }
+        if minutes.truncatingRemainder(dividingBy: 60) == 0 { return "\(Int(minutes / 60))h" }
+        return "\(minutes.formatted())m"
+    }
+
+    static func menuReset(_ date: Date, now: Date, calendar: Calendar = .autoupdatingCurrent) -> String {
+        let parts = calendar.dateComponents([.day, .month, .hour, .minute], from: date)
+        let time = String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+        if calendar.isDate(date, inSameDayAs: now) { return time }
+        return String(format: "%02d.%02d ", parts.day ?? 0, parts.month ?? 0) + time
+    }
+
     static func resetLabel(for date: Date?) -> String {
         guard let date else {
             return "unknown"

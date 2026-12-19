@@ -13,6 +13,7 @@ struct EditAlertRuleSheet: View {
     @State private var enabled: Bool
 
     private let soundNames = [
+        "Default",
         "Basso",
         "Blow",
         "Bottle",
@@ -41,28 +42,27 @@ struct EditAlertRuleSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Alert Rule")
-                    .font(.title2.bold())
-
-                Text("\(rule.windowKind.displayName) notifications")
-                    .foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                let label = model.alertWindows(for: rule.profileId)[rule.windowKind]?.alertLabel ?? rule.windowKind.displayName
+                Text("\(label) alert").font(.headline).fixedSize()
+                if let profile = model.codexProfiles.first(where: { $0.id == rule.profileId }) {
+                    let account = profile.notificationName(among: model.codexProfiles)
+                    Text(verbatim: "· \(account)")
+                        .foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                        .help(account)
+                }
             }
-            .padding(20)
+            .padding(16)
 
             Divider()
 
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 12) {
                 VStack(spacing: 0) {
                     AlertRuleSettingRow("Notifications") {
-                        HStack(spacing: 10) {
-                            Text(enabled ? "Enabled" : "Disabled")
-                                .foregroundStyle(enabled ? .green : .secondary)
-
-                            Toggle(enabled ? "Enabled" : "Disabled", isOn: $enabled)
-                                .labelsHidden()
-                                .toggleStyle(.switch)
-                        }
+                        Toggle("Notifications", isOn: $enabled)
+                            .labelsHidden()
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
                     }
 
                     Divider()
@@ -76,7 +76,7 @@ struct EditAlertRuleSheet: View {
                         }
                         .labelsHidden()
                         .pickerStyle(.menu)
-                        .frame(width: 190)
+                        .frame(width: 190, alignment: .trailing)
                     }
 
                     if triggerType == .belowPercent {
@@ -121,7 +121,7 @@ struct EditAlertRuleSheet: View {
                             }
                             .labelsHidden()
                             .pickerStyle(.menu)
-                            .frame(width: 150)
+                            .frame(width: 150, alignment: .trailing)
                             .onChange(of: soundName) { _, newValue in
                                 model.previewSound(soundName: newValue)
                             }
@@ -134,8 +134,8 @@ struct EditAlertRuleSheet: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                .padding(.vertical, 8)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 16)
@@ -143,11 +143,11 @@ struct EditAlertRuleSheet: View {
             Divider()
 
             HStack {
+                Spacer()
                 Button("Cancel") {
                     dismiss()
                 }
-
-                Spacer()
+                .keyboardShortcut(.cancelAction)
 
                 Button("Save") {
                     save()
@@ -155,7 +155,7 @@ struct EditAlertRuleSheet: View {
                 }
                 .keyboardShortcut(.defaultAction)
             }
-            .padding(20)
+            .padding(16)
         }
         .frame(width: 430)
     }
@@ -206,6 +206,6 @@ private struct AlertRuleSettingRow<Content: View>: View {
 
             content
         }
-        .padding(.vertical, 10)
+        .padding(.vertical, 8)
     }
 }

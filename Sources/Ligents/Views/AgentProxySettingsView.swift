@@ -4,6 +4,7 @@ struct AgentProxySettingsView: View {
     @Bindable var model: AppModel
     @State private var draft = AgentProxySettings.disabled
     @State private var portText = ""
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var didLoadDraft = false
 
     private var previewSettings: AgentProxySettings {
@@ -20,10 +21,7 @@ struct AgentProxySettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsHeader(
-                title: "Network",
-                subtitle: "Proxy settings for Codex agent processes."
-            ) {
+            SettingsHeader(title: "Network") {
                 Button("Apply", systemImage: "checkmark") {
                     commitDraft()
                 }
@@ -35,7 +33,6 @@ struct AgentProxySettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: SettingsLayout.stackSpacing) {
                     proxyCard
-                    environmentCard
                 }
                 .frame(maxWidth: SettingsLayout.contentMaxWidth, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -56,26 +53,27 @@ struct AgentProxySettingsView: View {
 
     private var proxyCard: some View {
         SettingsCard {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Agent Proxy")
-                    .font(.headline)
-
-                Picker("Mode", selection: modeBinding) {
-                    ForEach(AgentProxyMode.allCases) { mode in
-                        Text(mode.displayName)
-                            .tag(mode)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 14) {
+                    fieldLabel("Agent proxy")
+                    Picker("Agent proxy", selection: modeBinding.animation(reduced ? nil : LigentsMotion.reveal)) {
+                        ForEach(AgentProxyMode.allCases) { mode in
+                            Text(mode.displayName).tag(mode)
+                        }
                     }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
+                    .controlSize(.small)
+                    .fixedSize()
                 }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 360, alignment: .leading)
 
                 if draft.isEnabled {
-                    Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 12) {
+                    Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 8) {
                         GridRow {
                             fieldLabel("Host")
                             TextField("Host", text: $draft.host, prompt: Text(draft.mode.defaultHost))
                                 .textFieldStyle(.roundedBorder)
-                                .frame(maxWidth: 360)
+                                .frame(maxWidth: 300)
                         }
 
                         GridRow {
@@ -89,60 +87,32 @@ struct AgentProxySettingsView: View {
                             fieldLabel("Username")
                             TextField("Username", text: $draft.username, prompt: Text("Optional"))
                                 .textFieldStyle(.roundedBorder)
-                                .frame(maxWidth: 260)
+                                .frame(maxWidth: 300)
                         }
 
                         GridRow {
                             fieldLabel("Password")
                             SecureField("Password", text: $draft.password, prompt: Text("Optional"))
                                 .textFieldStyle(.roundedBorder)
-                                .frame(maxWidth: 260)
+                                .frame(maxWidth: 300)
                         }
                     }
 
                     Toggle("Bypass localhost", isOn: $draft.bypassLocalAddresses)
                         .toggleStyle(.checkbox)
+                        .padding(.leading, SettingsLayout.labelWidth + 14)
 
-                    validationStatus
+                    if let message = previewSettings.validationMessage {
+                        Label(message, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.red).font(.callout)
+                    } else if let address = previewSettings.redactedProxyURLString {
+                        Text(address).font(.system(.callout, design: .monospaced))
+                            .foregroundStyle(.secondary).textSelection(.enabled)
+                            .lineLimit(1).truncationMode(.middle)
+                            .padding(.leading, SettingsLayout.labelWidth + 14)
+                    }
                 }
             }
-        }
-    }
-
-    private var environmentCard: some View {
-        SettingsCard {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Applied Environment")
-                    .font(.headline)
-
-                if let proxyURLString = previewSettings.redactedProxyURLString {
-                    Text(proxyURLString)
-                        .font(.system(.callout, design: .monospaced))
-                        .textSelection(.enabled)
-                        .lineLimit(2)
-
-                    Text("Ligents sets HTTP_PROXY, HTTPS_PROXY, ALL_PROXY, and lowercase variants for Codex app-server and ping runs.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                } else {
-                    Text("No app-managed proxy is applied.")
-                        .foregroundStyle(.secondary)
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private var validationStatus: some View {
-        if let validationMessage = previewSettings.validationMessage {
-            Label(validationMessage, systemImage: "exclamationmark.triangle")
-                .font(.caption)
-                .foregroundStyle(.red)
-        } else {
-            Label("Proxy configuration is ready.", systemImage: "checkmark.circle")
-                .font(.caption)
-                .foregroundStyle(.secondary)
         }
     }
 

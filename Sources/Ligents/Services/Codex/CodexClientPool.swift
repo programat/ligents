@@ -32,6 +32,12 @@ actor CodexClientPool {
         }
     }
 
+    func closeClients(for home: URL) async {
+        let matching = clients.filter { $0.key.hasPrefix(home.path + "|") }
+        remove(codexHome: home)
+        for client in matching.values { await client.close() }
+    }
+
     func removeAll() {
         clients.removeAll()
     }

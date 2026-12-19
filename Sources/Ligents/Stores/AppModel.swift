@@ -5,7 +5,7 @@ import Foundation
 @Observable
 final class AppModel {
     private enum RefreshPolicy {
-        static let backgroundInterval: Duration = .seconds(90)
+        static let backgroundInterval: Duration = .seconds(MenuBarState.interval)
         static let maximumSnapshotAge: TimeInterval = 8 * 24 * 60 * 60
         static let maximumSnapshotsPerProfile = 8 * 24 * 40
     }
@@ -20,7 +20,10 @@ final class AppModel {
         )
     }
 
+    let desktop: DesktopSession
     var profiles: [ProviderProfile] = []
+    // Retain legacy records in persisted state without offering them in the UI.
+    var codexProfiles: [ProviderProfile] { profiles.filter { $0.provider == .codex } }
     var usageWindows: [UsageWindow] = []
     var alertRules: [AlertRule] = []
     var snapshots: [SyncSnapshot] = []
@@ -32,7 +35,8 @@ final class AppModel {
     var syncMessage = "Ready"
     var notificationsAuthorized = false
     var notificationAuthorizationState: NotificationAuthorizationState = .unknown
-    var pinnedProfileIDs: Set<UUID> = []
+    var launchAtLoginState: LaunchAtLoginState = .unknown
+    private(set) var pinnedProfileIDs: [UUID] = []
 
     private let persistenceStore = PersistenceStore()
     private let storageResolver = ProfileStorageResolver()
@@ -44,13 +48,37 @@ final class AppModel {
     private let wakeSchedulePlanner = WakeSchedulePlanner()
     private let pingExecutor = PingExecutor()
     private let agentProxyPasswordStore = AgentProxyPasswordStore()
+    private let launchAtLoginService = LaunchAtLoginService()
     private var activeCodexLoginClients: [UUID: CodexAppServerClient] = [:]
     private var codexLoginMonitorTasks: [UUID: Task<Void, Never>] = [:]
     private var activePingTasks: [UUID: Task<Void, Never>] = [:]
     private var activeRefreshProfileIDs: Set<UUID> = []
+    private var startingLogin = Set<UUID>()
     private var idleSleepActivity: NSObjectProtocol?
 
+    private let isolated: Bool
+
+    // Rendering fixtures must never bootstrap a live store or background clients.
+    init(preview state: AppPersistenceState, desktop: DesktopSession = DesktopSession()) {
+        isolated = true
+        self.desktop = desktop
+        install(state)
+    }
+
     init() {
+        isolated = false
+        desktop = .manual()
+        desktop.readyToSwitch = { [weak self] request in
+            guard let self else { return false }
+            return [request.source, request.destination].allSatisfy { candidate in
+                !self.activeRefreshProfileIDs.contains(candidate.id) && !self.startingLogin.contains(candidate.id) &&
+                self.activePingTasks[candidate.id] == nil &&
+                self.activeCodexLoginClients[candidate.id] == nil &&
+                self.profiles.contains { $0.id == candidate.id && $0.email == candidate.email &&
+                    $0.status == candidate.status && $0.storageNamespace == candidate.storageNamespace }
+            }
+        }
+        desktop.start()
         load()
         URLCallbackCenter.shared.handler = { [weak self] url in
             self?.handleAuthCallback(url)
@@ -59,6 +87,7 @@ final class AppModel {
             self?.applicationDidBecomeActive()
         }
         configureWakeObserver()
+        refreshLaunchAtLoginStatus()
         refreshNotificationAuthorizationStatus()
         startBackgroundRefreshLoop()
         startBackgroundPingLoop()
@@ -79,10 +108,10 @@ final class AppModel {
         }
 
         if pinnedProfileIDs.contains(profile.id) {
-            pinnedProfileIDs.remove(profile.id)
+            pinnedProfileIDs.removeAll { $0 == profile.id }
             syncMessage = "Unpinned \(profile.displayName)"
         } else {
-            pinnedProfileIDs.insert(profile.id)
+            pinnedProfileIDs.insert(profile.id, at: 0)
             syncMessage = "Pinned \(profile.displayName)"
         }
 
@@ -95,27 +124,30 @@ final class AppModel {
             .sorted { $0.windowKind.rawValue < $1.windowKind.rawValue }
     }
 
+    func alertWindows(for profileId: UUID) -> [UsageWindowKind: UsageWindow] {
+        NotificationRuleEvaluator.availableWindows(for: profileId, in: usageWindows)
+    }
+
+    struct AvailableAlert: Identifiable {
+        let rule: AlertRule
+        let windowLabel: String
+        var id: UUID { rule.id }
+    }
+
+    func availableAlerts(for profileId: UUID) -> [AvailableAlert] {
+        let windows = alertWindows(for: profileId)
+        return alertRules(for: profileId).compactMap { rule in
+            guard let window = windows[rule.windowKind] else { return nil }
+            return AvailableAlert(rule: rule, windowLabel: window.alertLabel)
+        }
+    }
+
     func profileStoragePath(for profile: ProviderProfile) -> String {
         storageResolver.paths(for: profile).root.path
     }
 
     func providerRuntimePath(for profile: ProviderProfile) -> String {
-        let paths = storageResolver.paths(for: profile)
-        switch profile.provider {
-        case .codex:
-            return paths.codexHome?.path ?? "Missing CODEX_HOME"
-        case .claude:
-            return paths.claudeConfigDirectory?.path ?? "Missing CLAUDE_CONFIG_DIR"
-        }
-    }
-
-    func providerRuntimePathLabel(for profile: ProviderProfile) -> String {
-        switch profile.provider {
-        case .codex:
-            "CODEX_HOME"
-        case .claude:
-            "CLAUDE_CONFIG_DIR"
-        }
+        storageResolver.paths(for: profile).codexHome?.path ?? "Missing CODEX_HOME"
     }
 
     func latestAuthSession(for profileId: UUID) -> BrowserAuthSession? {
@@ -167,7 +199,7 @@ final class AppModel {
         let profile = ProviderProfile(
             id: profileId,
             provider: provider,
-            displayName: trimmedName.isEmpty ? "\(provider.displayName) Profile" : trimmedName,
+            displayName: trimmedName.isEmpty ? provider.defaultProfileName : trimmedName,
             email: trimmedEmail?.isEmpty == false ? trimmedEmail : nil,
             planType: trimmedPlan?.isEmpty == false ? trimmedPlan : nil,
             status: provider.initialStatus,
@@ -240,6 +272,10 @@ final class AppModel {
     }
 
     func removeProfile(_ profile: ProviderProfile) {
+        guard desktop.unlink(profile.id) else {
+            syncMessage = "Cannot remove profile while Desktop access is in use or locked."
+            return
+        }
         codexLoginMonitorTasks[profile.id]?.cancel()
         codexLoginMonitorTasks.removeValue(forKey: profile.id)
         activePingTasks[profile.id]?.cancel()
@@ -261,7 +297,7 @@ final class AppModel {
         }
 
         profiles.removeAll { $0.id == profile.id }
-        pinnedProfileIDs.remove(profile.id)
+        pinnedProfileIDs.removeAll { $0 == profile.id }
         usageWindows.removeAll { $0.profileId == profile.id }
         alertRules.removeAll { $0.profileId == profile.id }
         snapshots.removeAll { $0.profileId == profile.id }
@@ -275,6 +311,7 @@ final class AppModel {
     }
 
     func setProfileEnabled(_ profile: ProviderProfile, enabled: Bool) {
+        guard desktop.phase == nil, !desktop.isLent(profile.id) else { return }
         guard let index = profiles.firstIndex(where: { $0.id == profile.id }) else {
             return
         }
@@ -309,11 +346,12 @@ final class AppModel {
             return
         }
 
+        guard desktop.phase == nil, !desktop.isLent(profile.id) else { return }
         let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedEmail = email?.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedPlan = planType?.trimmingCharacters(in: .whitespacesAndNewlines)
 
-        profiles[index].displayName = trimmedName.isEmpty ? "\(profile.provider.displayName) Profile" : trimmedName
+        profiles[index].displayName = trimmedName.isEmpty ? profile.provider.defaultProfileName : trimmedName
         profiles[index].email = trimmedEmail?.isEmpty == false ? trimmedEmail : nil
         profiles[index].planType = trimmedPlan?.isEmpty == false ? trimmedPlan : nil
         profiles[index].updatedAt = .now
@@ -406,28 +444,19 @@ final class AppModel {
     }
 
     func startBrowserAuth(for profile: ProviderProfile) {
+        guard desktop.phase == nil, !desktop.isLent(profile.id) else { return }
         guard let index = profiles.firstIndex(where: { $0.id == profile.id }) else {
             return
         }
 
-        switch profiles[index].provider {
-        case .codex:
-            let profile = profiles[index]
-            Task {
-                await startCodexLogin(for: profile)
-            }
-            return
-        case .claude:
-            profiles[index].status = .degraded
-            profiles[index].lastError = "Claude subscription browser login is not supported by policy. Use Claude Admin API or local transcript import later."
-            profiles[index].updatedAt = .now
-            syncMessage = "Claude login is gated"
-            save()
-            return
-        }
+        let profile = profiles[index]
+        guard profile.provider == .codex else { return }
+        Task { await startCodexLogin(for: profile) }
     }
 
     func applicationDidBecomeActive() {
+        desktop.check()
+        refreshLaunchAtLoginStatus()
         Task {
             await resumePendingCodexAuthentications()
             await processDuePings(trigger: .wakeCatchUp)
@@ -458,9 +487,10 @@ final class AppModel {
 
     private func startCodexLogin(for profile: ProviderProfile) async {
         let profileId = profile.id
-        guard let index = profiles.firstIndex(where: { $0.id == profileId }) else {
-            return
-        }
+        guard desktop.phase == nil, !desktop.isLent(profileId),
+              let index = profiles.firstIndex(where: { $0.id == profileId }),
+              startingLogin.insert(profileId).inserted else { return }
+        defer { startingLogin.remove(profileId) }
 
         do {
             let storage = try storageResolver.ensureDirectories(for: profiles[index])
@@ -504,8 +534,13 @@ final class AppModel {
         }
     }
 
+    private(set) var refreshingAll = false
+
     func refreshAll() {
+        guard !isolated, !refreshingAll else { return }
+        refreshingAll = true
         Task {
+            defer { refreshingAll = false }
             await refreshAllProfiles()
         }
     }
@@ -528,6 +563,7 @@ final class AppModel {
     }
 
     func refreshNotificationAuthorizationStatus() {
+        guard !isolated else { return }
         Task {
             let state = await notificationService.authorizationState()
             await MainActor.run {
@@ -535,6 +571,27 @@ final class AppModel {
                 notificationsAuthorized = state.canSendNotifications
             }
         }
+    }
+
+    func refreshLaunchAtLoginStatus() {
+        guard !isolated else { return }
+        launchAtLoginState = launchAtLoginService.currentState()
+    }
+
+    func setLaunchAtLoginRegistered(_ registered: Bool) {
+        do {
+            try launchAtLoginService.setRegistered(registered)
+            launchAtLoginState = launchAtLoginService.currentState()
+            syncMessage = launchAtLoginSyncMessage(for: launchAtLoginState.status)
+        } catch {
+            launchAtLoginState = launchAtLoginService.currentState(errorMessage: error.localizedDescription)
+            syncMessage = "Login item update failed"
+        }
+    }
+
+    func openLoginItemsSettings() {
+        launchAtLoginService.openSystemSettings()
+        syncMessage = "Opened Login Items"
     }
 
     func sendTestNotification() {
@@ -562,6 +619,19 @@ final class AppModel {
         persistenceStore.profilesDirectory.path
     }
 
+    private func install(_ state: AppPersistenceState) {
+        profiles = state.profiles
+        pinnedProfileIDs = state.pinnedProfileIDs
+        usageWindows = state.usageWindows
+        alertRules = state.alertRules
+        snapshots = state.snapshots
+        authSessions = state.authSessions
+        notificationDedupStates = state.notificationDedupStates
+        pingSettings = state.pingSettings
+        pingExecutionRecords = state.pingExecutionRecords
+        agentProxySettings = state.agentProxySettings
+    }
+
     private func load() {
         do {
             let state = try persistenceStore.load() ?? .empty
@@ -580,15 +650,7 @@ final class AppModel {
                 proxyPasswordLoadError = nil
             }
 
-            profiles = state.profiles
-            pinnedProfileIDs = Set(state.pinnedProfileIDs)
-            usageWindows = state.usageWindows
-            alertRules = state.alertRules
-            snapshots = state.snapshots
-            authSessions = state.authSessions
-            notificationDedupStates = state.notificationDedupStates
-            pingSettings = state.pingSettings
-            pingExecutionRecords = state.pingExecutionRecords
+            install(state)
             agentProxySettings = loadedProxySettings
             let originalAlertRules = alertRules
             let originalPingSettings = pingSettings
@@ -621,6 +683,19 @@ final class AppModel {
             agentProxySettings = .disabled
             pinnedProfileIDs = []
             syncMessage = "Local state unavailable"
+        }
+    }
+
+    private func launchAtLoginSyncMessage(for status: LaunchAtLoginStatus) -> String {
+        switch status {
+        case .enabled:
+            "Login item on"
+        case .requiresApproval:
+            "Needs approval"
+        case .notRegistered, .notFound:
+            "Login item off"
+        case .unknown:
+            "Login item unknown"
         }
     }
 
@@ -668,7 +743,7 @@ final class AppModel {
         syncMessage = "Syncing..."
         var completedCount = 0
 
-        for profileId in profiles.map(\.id) {
+        for profileId in codexProfiles.map(\.id) {
             guard let profile = profiles.first(where: { $0.id == profileId }),
                   profile.status != .disabled
             else {
@@ -697,7 +772,7 @@ final class AppModel {
         preserveAuthenticatingOnAuthRequired: Bool,
         saveChanges: Bool
     ) async -> ProfileRefreshOutcome {
-        guard beginProfileRefresh(profileId) else {
+        guard desktop.phase == nil, beginProfileRefresh(profileId) else {
             return .skipped
         }
         defer {
@@ -709,9 +784,13 @@ final class AppModel {
         }
 
         let profile = profiles[profileIndex]
-        guard profile.status != .disabled else {
+        guard profile.provider == .codex, profile.status != .disabled else {
             return .skipped
         }
+
+        let borrowed: URL?
+        do { borrowed = try desktop.borrowedHome(profile) }
+        catch { return .skipped }
 
         let baseProfile = profile
         let previousWindows = usageWindows(for: profile.id)
@@ -727,7 +806,8 @@ final class AppModel {
         let result = await syncOrchestrator.refresh(
             profile: profiles[profileIndex],
             currentUsageWindows: previousWindows,
-            agentProxySettings: agentProxySettings
+            agentProxySettings: agentProxySettings,
+            borrowed: borrowed
         )
 
         guard let currentProfileIndex = profiles.firstIndex(where: { $0.id == profileId }),
@@ -736,6 +816,13 @@ final class AppModel {
             return .skipped
         }
 
+        if let borrowed, (try? desktop.borrowedHome(profile)) != borrowed {
+            if profiles[currentProfileIndex].status == .syncing {
+                profiles[currentProfileIndex].status = priorStatus
+            }
+            desktop.check()
+            return .skipped
+        }
         var appliedResult = result
         if result.snapshot == nil,
            result.profile.provider == .codex,
@@ -779,6 +866,7 @@ final class AppModel {
 
         let evaluation = notificationRuleEvaluator.evaluate(
             profile: appliedResult.profile,
+            profiles: codexProfiles,
             previousWindows: previousWindows,
             newWindows: refreshedWindows,
             rules: alertRules(for: profile.id),
@@ -889,6 +977,9 @@ final class AppModel {
         var merged = current
         if current.email == base.email {
             merged.email = refreshed.email
+            merged.credits = refreshed.credits
+        } else {
+            merged.credits = nil
         }
         if current.planType == base.planType {
             merged.planType = refreshed.planType
@@ -962,6 +1053,7 @@ final class AppModel {
         ) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self else { return }
+                self.desktop.check()
                 await self.processDuePings(trigger: .wakeCatchUp)
             }
         }
@@ -1060,7 +1152,7 @@ final class AppModel {
         scheduledFor: Date,
         trigger: PingTriggerSource
     ) {
-        guard activePingTasks[profileId] == nil else {
+        guard desktop.phase == nil, !desktop.isLent(profileId), activePingTasks[profileId] == nil else {
             return
         }
 
@@ -1211,12 +1303,13 @@ final class AppModel {
     }
 
     private func save() {
+        guard !isolated else { return }
         do {
             try persistenceStore.save(
                 AppPersistenceState(
                     schemaVersion: AppPersistenceState.currentSchemaVersion,
                     profiles: profiles,
-                    pinnedProfileIDs: sortedPinnedProfileIDs,
+                    pinnedProfileIDs: pinnedProfileIDs,
                     usageWindows: usageWindows,
                     alertRules: alertRules,
                     snapshots: snapshots,
@@ -1404,13 +1497,8 @@ final class AppModel {
 
     private func normalizePinnedProfileIDs() {
         let currentProfileIDs = Set(profiles.map(\.id))
-        pinnedProfileIDs.formIntersection(currentProfileIDs)
-    }
-
-    private var sortedPinnedProfileIDs: [UUID] {
-        pinnedProfileIDs.sorted { lhs, rhs in
-            lhs.uuidString < rhs.uuidString
-        }
+        var seen = Set<UUID>()
+        pinnedProfileIDs.removeAll { !currentProfileIDs.contains($0) || !seen.insert($0).inserted }
     }
 
     private func normalizedRule(

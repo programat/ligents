@@ -22,9 +22,11 @@ struct SyncOrchestrator {
     func refresh(
         profile: ProviderProfile,
         currentUsageWindows: [UsageWindow],
-        agentProxySettings: AgentProxySettings = .disabled
+        agentProxySettings: AgentProxySettings = .disabled,
+        borrowed: URL? = nil
     ) async -> ProfileSyncResult {
         var updatedProfile = profile
+        updatedProfile.credits = nil
         let now = Date.now
 
         guard profile.status != .disabled else {
@@ -38,11 +40,36 @@ struct SyncOrchestrator {
             updatedProfile.status = .syncing
             updatedProfile.updatedAt = now
 
-            let identity = try await adapter.refreshIdentity(profile: updatedProfile, storage: storage)
-            let windows = try await adapter.refreshUsage(profile: updatedProfile, storage: storage)
+            let identity: IdentityState
+            let usage: UsageReport
+            if let borrowed {
+                // No cached client or forced login refresh for the shared sign-in.
+                let client = CodexAppServerClient(
+                    executablePath: try CodexRuntimeResolver().resolveExecutablePath(),
+                    codexHome: borrowed, agentProxySettings: agentProxySettings)
+                do {
+                    guard let account = try await client.accountRead(refreshToken: false).account,
+                          account.email == profile.email else { throw SwitchBlock.changed }
+                    identity = IdentityState(profileId: profile.id, provider: profile.provider,
+                                             email: account.email, planType: account.planType,
+                                             isAuthenticated: true, observedAt: .now, message: nil)
+                    usage = CodexAdapter().normalize(result: try await client.rateLimitsRead(), profileId: profile.id)
+                    await client.close()
+                } catch {
+                    await client.close()
+                    throw error
+                }
+            } else {
+                identity = try await adapter.refreshIdentity(profile: updatedProfile, storage: storage)
+                usage = try await adapter.refreshUsage(profile: updatedProfile, storage: storage)
+            }
 
             updatedProfile.email = identity.email ?? updatedProfile.email
-            updatedProfile.planType = identity.planType ?? updatedProfile.planType
+            let windows = usage.windows
+            updatedProfile.credits = usage.credits
+            let savedPlan = profile.email == updatedProfile.email ? profile.planType : nil
+            updatedProfile.planType = [identity.planType, usage.planType, savedPlan]
+                .compactMap { $0 }.first { ProviderProfile.planLabel($0) != nil }
             updatedProfile.status = .active
             updatedProfile.lastSuccessfulSyncAt = now
             updatedProfile.lastError = nil

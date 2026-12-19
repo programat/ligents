@@ -231,8 +231,12 @@ actor CodexAppServerClient {
         self.outputPipe = outputPipe
     }
 
+    func close() {
+        resetConnectionState(terminate: true)
+    }
+
     private func resetConnectionState(terminate: Bool) {
-        if terminate {
+        if terminate, process?.isRunning == true {
             process?.terminate()
         }
 

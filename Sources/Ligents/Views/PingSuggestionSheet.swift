@@ -10,31 +10,16 @@ struct PingSuggestionSheet: View {
     @State private var weekdays = Set(PingAutomationSettings.defaultWeekdays)
     @State private var strategy: SuggestionLeadStrategy = .balanced
 
-    private let labelWidth: CGFloat = 116
+    private let labelWidth: CGFloat = 96
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "wand.and.stars")
-                    .font(.title2)
-                    .foregroundStyle(.tint)
-                    .frame(width: 32, height: 32)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Readiness Setup")
-                        .font(.title2.weight(.semibold))
-
-                    Text("Answer a few questions to build a starting schedule for your Codex profiles.")
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            .padding(.bottom, 4)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Readiness schedule").font(.headline)
 
             VStack(alignment: .leading, spacing: 0) {
                 SuggestionRow("Wake time", labelWidth: labelWidth) {
                     DatePicker(
-                        "",
+                        "Wake time",
                         selection: $wakeTime,
                         displayedComponents: .hourAndMinute
                     )
@@ -46,7 +31,7 @@ struct PingSuggestionSheet: View {
 
                 SuggestionRow("Focus starts", labelWidth: labelWidth) {
                     DatePicker(
-                        "",
+                        "Focus starts",
                         selection: $focusStartTime,
                         displayedComponents: .hourAndMinute
                     )
@@ -57,29 +42,13 @@ struct PingSuggestionSheet: View {
                 Divider()
 
                 SuggestionRow("Lead time", alignment: .top, labelWidth: labelWidth) {
-                    ViewThatFits(in: .horizontal) {
-                        Picker("Lead time", selection: $strategy) {
-                            ForEach(SuggestionLeadStrategy.allCases, id: \.self) { strategy in
-                                Text(strategy.displayName)
-                                    .tag(strategy)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(maxWidth: 330, alignment: .leading)
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            Picker("Lead time", selection: $strategy) {
-                                ForEach(SuggestionLeadStrategy.allCases, id: \.self) { strategy in
-                                    Text(strategy.displayName)
-                                        .tag(strategy)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.segmented)
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                    Picker("Lead time", selection: $strategy) {
+                        ForEach(SuggestionLeadStrategy.allCases, id: \.self) { strategy in
+                            Text(strategy.displayName).tag(strategy)
                         }
                     }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
                 }
 
                 Divider()
@@ -94,9 +63,6 @@ struct PingSuggestionSheet: View {
             .background(.background.secondary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
             VStack(alignment: .leading, spacing: 8) {
-                Text("Plan")
-                    .font(.subheadline.weight(.semibold))
-
                 Text(previewPrimaryLine)
                     .font(.body.weight(.medium))
                     .foregroundStyle(.primary)
@@ -108,25 +74,25 @@ struct PingSuggestionSheet: View {
                     .fixedSize(horizontal: false, vertical: true)
 
                 if pingStartsBeforeWake {
-                    Text("May start before wake. Use the wake command after applying if needed.")
+                    Text("The first ping falls before wake time. See Wake Mac after applying.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 2)
                 }
             }
-            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(10)
             .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             Divider()
 
             HStack {
+                Spacer()
                 Button("Cancel") {
                     dismiss()
                 }
                 .keyboardShortcut(.cancelAction)
-
-                Spacer()
 
                 Button("Apply to \(profiles.count) profile\(profiles.count == 1 ? "" : "s")") {
                     applySuggestion()
@@ -135,16 +101,16 @@ struct PingSuggestionSheet: View {
             }
             .padding(.top, 2)
         }
-        .padding(22)
-        .frame(width: 560)
+        .padding(18)
+        .frame(width: 486)
     }
 
     private var previewPrimaryLine: String {
-        "Ready by \(DisplayFormatters.timeLabel(minutesAfterMidnight: focusStartMinutes)) | \(daySummary)"
+        "Ready by \(DisplayFormatters.timeLabel(minutesAfterMidnight: focusStartMinutes)) · \(daySummary)"
     }
 
     private var previewSecondaryLine: String {
-        "\(strategy.summaryLabel) lead. Catch up after wake. Fine-tune later."
+        "\(strategy.summaryLabel) lead · Catch up after wake"
     }
 
     private var pingStartsBeforeWake: Bool {
@@ -265,7 +231,7 @@ private struct SuggestionRow<Content: View>: View {
     }
 
     var body: some View {
-        HStack(alignment: alignment, spacing: 20) {
+        HStack(alignment: alignment, spacing: 12) {
             Text(title)
                 .foregroundStyle(.secondary)
                 .frame(width: labelWidth, alignment: .leading)
@@ -275,6 +241,6 @@ private struct SuggestionRow<Content: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
-        .padding(.vertical, 13)
+        .padding(.vertical, 8)
     }
 }

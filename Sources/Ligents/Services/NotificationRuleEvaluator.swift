@@ -5,23 +5,43 @@ struct NotificationRuleEvaluationResult {
     var dedupStates: [NotificationDedupState]
 }
 
+extension UsageWindow {
+    var alertLabel: String {
+        DisplayFormatters.limitDuration(durationMinutes, fallback: kind.displayName)
+    }
+}
+
 struct NotificationRuleEvaluator {
+    // Extra model quotas and retained display windows are not subscription limits.
+    static func availableWindows(for profileID: UUID, in windows: [UsageWindow]) -> [UsageWindowKind: UsageWindow] {
+        let main = windows.filter {
+            $0.profileId == profileID && ProfileInsights.isMainCodexWindow($0) &&
+                $0.state != .stale && ($0.kind == .session || $0.kind == .weekly)
+        }
+        return Dictionary(grouping: main, by: \.kind)
+            .compactMapValues { $0.max { $0.observedAt < $1.observedAt } }
+    }
+
     func evaluate(
         profile: ProviderProfile,
+        profiles: [ProviderProfile] = [],
         previousWindows: [UsageWindow],
         newWindows: [UsageWindow],
         rules: [AlertRule],
         existingDedupStates: [NotificationDedupState]
     ) -> NotificationRuleEvaluationResult {
-        var dedupMap = Dictionary(
-            uniqueKeysWithValues: existingDedupStates.map { (dedupKey(profileId: $0.profileId, windowKind: $0.windowKind), $0) }
-        )
+        guard profile.status == .active else {
+            return NotificationRuleEvaluationResult(events: [], dedupStates: existingDedupStates)
+        }
+        let accountName = profile.notificationName(among: profiles)
+        let previousByKind = Self.availableWindows(for: profile.id, in: previousWindows)
+        let newByKind = Self.availableWindows(for: profile.id, in: newWindows)
+        var dedupMap = Dictionary(uniqueKeysWithValues: existingDedupStates
+            .filter { newByKind[$0.windowKind] != nil }
+            .map { (dedupKey(profileId: $0.profileId, windowKind: $0.windowKind), $0) })
         var events: [NotificationEvent] = []
 
-        let previousByKind = preferredWindowsByKind(previousWindows)
-        let newByKind = preferredWindowsByKind(newWindows)
-
-        for rule in rules where rule.enabled {
+        for rule in rules where rule.enabled && rule.profileId == profile.id {
             guard let newWindow = newByKind[rule.windowKind] else {
                 continue
             }
@@ -41,6 +61,7 @@ struct NotificationRuleEvaluator {
 
             if let event = makeEvent(
                 profile: profile,
+                accountName: accountName,
                 window: newWindow,
                 previousWindow: previousWindow,
                 rule: rule,
@@ -74,6 +95,7 @@ struct NotificationRuleEvaluator {
 
     private func makeEvent(
         profile: ProviderProfile,
+        accountName: String,
         window: UsageWindow,
         previousWindow: UsageWindow?,
         rule: AlertRule,
@@ -98,11 +120,11 @@ struct NotificationRuleEvaluator {
             return NotificationEvent(
                 id: "\(profile.id.uuidString)-\(window.kind.rawValue)-below-\(thresholdBucket)",
                 profileId: profile.id,
-                profileName: profile.displayName,
+                profileName: accountName,
                 windowKind: window.kind,
                 kind: .belowPercent,
-                title: "\(profile.displayName) running low",
-                body: "\(window.kind.displayName) remaining is \(Int(remainingPercent.rounded()))%.",
+                title: "\(accountName) running low",
+                body: "\(window.alertLabel) remaining is \(Int(remainingPercent.rounded()))%.",
                 soundName: rule.soundName
             )
 
@@ -122,11 +144,11 @@ struct NotificationRuleEvaluator {
             return NotificationEvent(
                 id: "\(profile.id.uuidString)-\(window.kind.rawValue)-reset-\(currentBucket)",
                 profileId: profile.id,
-                profileName: profile.displayName,
+                profileName: accountName,
                 windowKind: window.kind,
                 kind: .beforeReset,
-                title: "\(profile.displayName) resets soon",
-                body: "\(window.kind.displayName) resets at \(DisplayFormatters.resetLabel(for: resetsAt)).",
+                title: "\(accountName) resets soon",
+                body: "\(window.alertLabel) resets at \(DisplayFormatters.resetLabel(for: resetsAt)).",
                 soundName: rule.soundName
             )
 
@@ -138,11 +160,11 @@ struct NotificationRuleEvaluator {
             return NotificationEvent(
                 id: "\(profile.id.uuidString)-\(window.kind.rawValue)-exhausted",
                 profileId: profile.id,
-                profileName: profile.displayName,
+                profileName: accountName,
                 windowKind: window.kind,
                 kind: .onExhausted,
-                title: "\(profile.displayName) exhausted",
-                body: "\(window.kind.displayName) limit is exhausted.",
+                title: "\(accountName) exhausted",
+                body: "\(window.alertLabel) limit is exhausted.",
                 soundName: rule.soundName
             )
 
@@ -159,11 +181,11 @@ struct NotificationRuleEvaluator {
             return NotificationEvent(
                 id: "\(profile.id.uuidString)-\(window.kind.rawValue)-restored",
                 profileId: profile.id,
-                profileName: profile.displayName,
+                profileName: accountName,
                 windowKind: window.kind,
                 kind: .onRestored,
-                title: "\(profile.displayName) restored",
-                body: "\(window.kind.displayName) is available again.",
+                title: "\(accountName) restored",
+                body: "\(window.alertLabel) is available again.",
                 soundName: rule.soundName
             )
         }
@@ -171,44 +193,6 @@ struct NotificationRuleEvaluator {
 
     private func dedupKey(profileId: UUID, windowKind: UsageWindowKind) -> String {
         "\(profileId.uuidString)-\(windowKind.rawValue)"
-    }
-
-    private func preferredWindowsByKind(_ windows: [UsageWindow]) -> [UsageWindowKind: UsageWindow] {
-        Dictionary(grouping: windows, by: \.kind)
-            .compactMapValues { groupedWindows in
-                groupedWindows.sorted(by: isHigherPriorityWindow).first
-            }
-    }
-
-    private func isHigherPriorityWindow(_ lhs: UsageWindow, _ rhs: UsageWindow) -> Bool {
-        let lhsRemaining = resolvedRemainingPercent(for: lhs) ?? Double.greatestFiniteMagnitude
-        let rhsRemaining = resolvedRemainingPercent(for: rhs) ?? Double.greatestFiniteMagnitude
-        if lhsRemaining != rhsRemaining {
-            return lhsRemaining < rhsRemaining
-        }
-
-        switch (lhs.resetsAt, rhs.resetsAt) {
-        case let (lhsDate?, rhsDate?) where lhsDate != rhsDate:
-            return lhsDate < rhsDate
-        case (_?, nil):
-            return true
-        case (nil, _?):
-            return false
-        default:
-            return lhs.providerWindowId < rhs.providerWindowId
-        }
-    }
-
-    private func resolvedRemainingPercent(for window: UsageWindow) -> Double? {
-        if let remainingPercent = window.remainingPercent {
-            return remainingPercent
-        }
-
-        if let usedPercent = window.usedPercent {
-            return max(0, 100 - usedPercent)
-        }
-
-        return nil
     }
 
     private func bucketizePercent(_ value: Double) -> Int {

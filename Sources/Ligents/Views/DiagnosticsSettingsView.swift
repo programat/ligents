@@ -5,10 +5,7 @@ struct DiagnosticsSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsHeader(
-                title: "Diagnostics",
-                subtitle: "Local state, profile storage, and adapter readiness."
-            ) {
+            SettingsHeader(title: "Diagnostics") {
                 Button("Add Dev Fixture", systemImage: "wrench.and.screwdriver") {
                     model.addDevelopmentFixture()
                 }
@@ -23,27 +20,27 @@ struct DiagnosticsSettingsView: View {
                             GridRow {
                                 Text("Profiles")
                                     .foregroundStyle(.secondary)
-                                Text("\(model.profiles.count)")
+                                Text("\(model.codexProfiles.count)")
                             }
 
                             GridRow {
                                 Text("Usage windows")
                                     .foregroundStyle(.secondary)
-                                Text("\(model.usageWindows.count)")
+                                Text("\(model.codexProfiles.reduce(0) { $0 + model.usageWindows(for: $1.id).count })")
                             }
 
                             GridRow {
                                 Text("State file")
                                     .foregroundStyle(.secondary)
                                 Text(model.persistenceLocation)
-                                    .textSelection(.enabled)
+                                    .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                             }
 
                             GridRow {
                                 Text("Profile root")
                                     .foregroundStyle(.secondary)
                                 Text(model.profileStorageRoot)
-                                    .textSelection(.enabled)
+                                    .lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                             }
 
                             GridRow {
@@ -54,23 +51,6 @@ struct DiagnosticsSettingsView: View {
                         }
                     }
 
-                    SettingsCard {
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text("Adapter modes")
-                                .font(.headline)
-
-                            HStack {
-                                ProviderLogoView(provider: .codex, size: 16)
-                                Text("Codex: managed OAuth, isolated CODEX_HOME.")
-                            }
-
-                            HStack {
-                                ProviderLogoView(provider: .claude, size: 16)
-                                Text("Claude: gated until automatic usage extraction is validated.")
-                            }
-                        }
-                    }
-                    .foregroundStyle(.secondary)
                 }
                 .frame(maxWidth: SettingsLayout.contentMaxWidth, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)

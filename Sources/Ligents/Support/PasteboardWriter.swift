@@ -1,9 +1,9 @@
 import AppKit
 
 enum PasteboardWriter {
-    static func copy(_ value: String) {
+    @discardableResult static func copy(_ value: String) -> Bool {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.setString(value, forType: .string)
+        return pasteboard.setString(value, forType: .string)
     }
 }

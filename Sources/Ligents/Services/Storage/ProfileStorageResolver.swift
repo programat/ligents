@@ -5,7 +5,6 @@ struct ProfileStoragePaths: Equatable {
     var diagnostics: URL
     var rawPayloads: URL
     var codexHome: URL?
-    var claudeConfigDirectory: URL?
 }
 
 struct ProfileStorageResolver {
@@ -23,9 +22,6 @@ struct ProfileStorageResolver {
             rawPayloads: root.appending(path: "raw", directoryHint: .isDirectory),
             codexHome: profile.provider == .codex
                 ? root.appending(path: "codex-home", directoryHint: .isDirectory)
-                : nil,
-            claudeConfigDirectory: profile.provider == .claude
-                ? root.appending(path: "claude-config", directoryHint: .isDirectory)
                 : nil
         )
     }
@@ -38,10 +34,6 @@ struct ProfileStorageResolver {
 
         if let codexHome = paths.codexHome {
             try FileManager.default.createDirectory(at: codexHome, withIntermediateDirectories: true)
-        }
-
-        if let claudeConfigDirectory = paths.claudeConfigDirectory {
-            try FileManager.default.createDirectory(at: claudeConfigDirectory, withIntermediateDirectories: true)
         }
 
         return paths

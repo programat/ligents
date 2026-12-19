@@ -51,7 +51,7 @@ struct PingPlanner {
                     readyAt: slot.readyAt,
                     predictedResetAt: currentResetAt,
                     currentResetAt: currentResetAt,
-                    summary: "The current 5h window already covers the next ready time."
+                    summary: "The current session covers the next ready time."
                 )
             }
 

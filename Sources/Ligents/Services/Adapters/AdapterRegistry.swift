@@ -19,8 +19,8 @@ struct AdapterRegistry {
         switch provider {
         case .codex:
             return CodexAdapter(agentProxySettings: agentProxySettings)
-        case .claude:
-            return ClaudeAdapter()
+        case .legacy:
+            throw AdapterFailure.unsupported("Unsupported profile")
         }
     }
 }

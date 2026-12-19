@@ -11,7 +11,7 @@ enum UsageWindowKind: String, Codable, CaseIterable, Identifiable {
     var displayName: String {
         switch self {
         case .session:
-            "5h"
+            "Session"
         case .weekly:
             "Week"
         case .monthly:
@@ -54,13 +54,13 @@ enum AlertTriggerType: String, Codable, CaseIterable {
     var displayName: String {
         switch self {
         case .belowPercent:
-            "Below Percent"
+            "Below threshold"
         case .beforeReset:
-            "Before Reset"
+            "Before reset"
         case .onExhausted:
-            "On Exhausted"
+            "Limit reached"
         case .onRestored:
-            "On Restored"
+            "Usage restored"
         }
     }
 }
@@ -94,6 +94,7 @@ struct UsageWindow: Codable, Identifiable, Equatable {
     var state: UsageState
     var observedAt: Date
     var rawPayloadRef: String?
+    var durationMinutes: Double? = nil
 }
 
 struct AlertRule: Codable, Identifiable, Equatable {

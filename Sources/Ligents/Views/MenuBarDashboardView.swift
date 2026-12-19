@@ -3,436 +3,455 @@ import SwiftUI
 
 struct MenuBarDashboardView: View {
     @Bindable var model: AppModel
-    @Environment(\.openWindow) private var openWindow
-    @State private var frozenDashboardState: DashboardViewState?
+    @Environment(\.openSettings) private var openSettings
+    @AppStorage(MenuBarState.preference) private var metric = MenuMetric.automatic
 
-    private var dashboardState: DashboardViewState {
-        frozenDashboardState ?? liveDashboardState
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            let state = model.desktop.menuSnapshot(model.codexProfiles, model.usageWindows, preference: metric, at: .now)
+            AccountMenu(
+                snapshot: state,
+                session: model.desktop, pins: model.pinnedProfileIDs, refreshing: model.refreshingAll,
+                refresh: model.refreshAll, pin: model.toggleProfilePinned
+            ) { section in
+                if let section {
+                    UserDefaults.standard.set(section.rawValue, forKey: "settings.selection")
+                }
+                NSApp.activate(ignoringOtherApps: true)
+                openSettings()
+            }
+        }
+        .onAppear { model.desktop.check() }
+    }
+}
+
+struct AccountMenu: View {
+    let snapshot: MenuBarState
+    let session: DesktopSession
+    let pins: [UUID]
+    var refreshing = false
+    let refresh: () -> Void
+    let pin: (ProviderProfile) -> Void
+    let settings: (SettingsSection?) -> Void
+    @AppStorage("menu.pinnedOnly") private var pinnedOnly = false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @FocusState private var focusedProfile: UUID?
+    enum Page: Equatable {
+        case overview
+        case details(UUID)
+        case chooser
+    }
+    @State var page: Page = .overview
+    @State private var offered: [UUID] = []
+
+    private var rows: [ProviderProfile] {
+        snapshot.menuProfiles(pins: pins, pinnedOnly: pinnedOnly)
     }
 
-    private var liveDashboardState: DashboardViewState {
-        let usageWindowsByProfileID = ProfileInsights.windowsByProfileID(in: model.usageWindows)
-        let snapshots = ProfileInsights.snapshots(
-            profiles: model.profiles,
-            usageWindowsByProfileID: usageWindowsByProfileID
-        )
-        let recommended = ProfileInsights.recommended(from: snapshots)
-
-        return DashboardViewState(
-            snapshots: snapshots,
-            recommended: recommended,
-            profiles: sortedProfiles(using: snapshots).map { profile in
-                DashboardProfileRowState(
-                    profile: profile,
-                    usageWindows: usageWindowsByProfileID[profile.id] ?? [],
-                    isPinned: model.isProfilePinned(profile)
-                )
-            }
-        )
+    private var pinCount: Int {
+        snapshot.profiles.filter { pins.contains($0.id) }.count
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            header
-
-            if model.profiles.isEmpty {
-                ContentUnavailableView(
-                    "No Profiles",
-                    systemImage: "person.crop.circle.badge.plus",
-                    description: Text("Add a provider profile in Settings.")
-                )
-                .frame(width: 380, height: 180)
+        VStack(alignment: .leading, spacing: 0) {
+            if session.request != nil || session.phase != nil {
+                SwitchPanel(session: session, profiles: snapshot.profiles)
+                    .frame(minHeight: 195, alignment: .topLeading)
+                    .transition(.opacity)
             } else {
-                DashboardResizableScrollView(onResizePhaseChanged: handleResizePhaseChanged) {
-                    LazyVStack(alignment: .leading, spacing: 12) {
-                        DashboardInsightView(
-                            snapshots: dashboardState.snapshots,
-                            recommended: dashboardState.recommended
-                        )
-                            .dashboardSurface()
-
-                        DashboardSectionHeaderView(
-                            title: "Profiles",
-                            detail: "Sorted by availability"
-                        )
-
-                        VStack(spacing: 10) {
-                            ForEach(dashboardState.profiles) { row in
-                                ProfileRowView(
-                                    profile: row.profile,
-                                    usageWindows: row.usageWindows,
-                                    isPinned: row.isPinned,
-                                    onTogglePinned: {
-                                        model.toggleProfilePinned(row.profile)
-                                    }
-                                )
-                                .dashboardSurface(isError: row.isError)
-                            }
-                        }
+                switch page {
+                case .details(let id):
+                    if let profile = snapshot.profiles.first(where: { $0.id == id }) {
+                        details(profile).transition(drillDown)
+                    } else {
+                        overview
                     }
-                } footer: {
-                    footer
+                case .chooser:
+                    VStack(alignment: .leading, spacing: 6) {
+                        back("Choose an account")
+                        list(snapshot.profiles.filter { offered.contains($0.id) }, selecting: true)
+                    }
+                    .transition(drillDown)
+                case .overview:
+                    overview.transition(.opacity)
                 }
             }
         }
-        .padding(DashboardPalette.surfacePadding)
-        .frame(width: 500)
-        .background(
-            DashboardPalette.popoverBackground,
-            in: RoundedRectangle(cornerRadius: DashboardPalette.popoverCornerRadius, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: DashboardPalette.popoverCornerRadius, style: .continuous)
-                .strokeBorder(DashboardPalette.hairline, lineWidth: 1)
+        .animation(reduced ? nil : LigentsMotion.reveal, value: page)
+        .animation(reduced ? nil : LigentsMotion.hover, value: session.request?.id)
+        .animation(reduced ? nil : LigentsMotion.hover, value: session.message)
+        .padding(10)
+        .frame(width: 324, alignment: .topLeading)
+        .fixedSize(horizontal: false, vertical: true)
+        .onAppear {
+            offered = snapshot.targets.map(\.id)
+        }
+        .onChange(of: snapshot.profiles.map(\.id)) { _, ids in
+            if case .details(let id) = page, !ids.contains(id) { page = .overview }
+            if page == .chooser, offered.allSatisfy({ !ids.contains($0) }) { page = .overview }
+        }
+        .onChange(of: pinCount, initial: true) { _, count in
+            if count == 0 { pinnedOnly = false }
+        }
+        .onChange(of: snapshot.desktop.confirmed) { _, _ in
+            page = .overview
+            offered = snapshot.targets.map(\.id)
+        }
+        .onChange(of: session.phase) { _, _ in
+            page = .overview
+        }
+    }
+
+    private var drillDown: AnyTransition {
+        reduced ? .identity : .opacity.combined(with: .offset(x: 6))
+    }
+
+    private var overview: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            header
+            if rows.isEmpty {
+                Button { settings(.profiles) } label: {
+                    Label("Add Codex profile…", systemImage: "plus")
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(8)
+                }
+                .buttonStyle(FeedbackButtonStyle(surface: .row))
+            } else {
+                list(rows, selecting: false).id(pinnedOnly)
+                Divider().padding(.horizontal, 6)
+                if session.message == nil {
+                    HStack(spacing: 6) {
+                        summary
+                        Spacer(minLength: 0)
+                        action
+                    }
+                    .frame(minHeight: 28)
+                    .padding(.horizontal, 6)
+                }
+            }
+            if session.message != nil {
+                SwitchPanel(session: session, profiles: snapshot.profiles)
+            }
         }
     }
 
     private var header: some View {
-        HStack(spacing: 10) {
-            ZStack {
-                RoundedRectangle(cornerRadius: DashboardPalette.iconCornerRadius, style: .continuous)
-                    .fill(DashboardPalette.surfaceFill)
-
-                Image(systemName: "gauge.with.dots.needle.50percent")
-                    .font(.title3)
-                    .foregroundStyle(.tint)
+        HStack(spacing: 2) {
+            Text("Ligents").font(.system(size: 13, weight: .semibold))
+            if refreshing {
+                Text("Refreshing…").font(.callout).foregroundStyle(.secondary).padding(.leading, 5)
+            } else if let latest = rows.compactMap(\.lastSuccessfulSyncAt).max() {
+                Text(DisplayFormatters.syncAgeLabel(for: latest)).font(.callout).foregroundStyle(.secondary)
+                    .lineLimit(1).help("Last successful sync").padding(.leading, 5)
             }
-            .frame(width: 36, height: 36)
-
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Ligents")
-                    .font(.title3.weight(.semibold))
-
-                Text(subscriptionSummary)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+            Spacer(minLength: 0)
+            if pinCount > 0 {
+                let title = pinnedOnly ? "Show all profiles" : "Show pinned only"
+                Button {
+                    focusedProfile = nil
+                    pinnedOnly.toggle()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "pin.fill").font(.system(size: 11))
+                        Text("\(pinCount)").monospacedDigit()
+                        Image(systemName: pinnedOnly ? "chevron.down" : "chevron.up")
+                            .font(.system(size: 9, weight: .semibold))
+                    }
+                    .foregroundStyle(pinnedOnly ? Color.accentColor : .secondary)
+                    .padding(.horizontal, 6).frame(height: 26)
+                    .background(Color.accentColor.opacity(pinnedOnly ? 0.10 : 0), in: .rect(cornerRadius: 6))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(FeedbackButtonStyle(surface: .row))
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+                .accessibilityLabel(Text(title))
+                .accessibilityValue(Text("\(pinCount) pinned"))
+                .help("\(title) (⇧⌘P)")
             }
-            .layoutPriority(1)
+            Button(action: refresh) {
+                if refreshing && !reduced {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                }
+            }
+            .buttonStyle(FeedbackButtonStyle(surface: .icon))
+            .keyboardShortcut("r")
+            .accessibilityLabel(refreshing ? "Refreshing limits" : "Refresh limits")
+            .help("Refresh limits (⌘R)")
+            .disabled(refreshing || rows.isEmpty || !snapshot.online)
+            Button("Settings…", systemImage: "gearshape") { settings(nil) }
+                .labelStyle(.iconOnly).buttonStyle(FeedbackButtonStyle(surface: .icon))
+                .keyboardShortcut(",").help("Settings (⌘,)")
+            Menu {
+                Button("Profiles…") { settings(.profiles) }
+                Button("Readiness…") { settings(.pings) }
+                Button("Notifications…") { settings(.notifications) }
+                Button("Diagnostics…") { settings(.diagnostics) }
+                Divider()
+                Button("Quit Ligents") { NSApp.terminate(nil) }
+            } label: {
+                Label("More actions", systemImage: "ellipsis").labelStyle(.iconOnly)
+                    .frame(width: 26, height: 26).contentShape(Rectangle())
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        }
+        .padding(.leading, 8)
+        .font(.system(size: 13))
+    }
 
-            Spacer()
-
-            Text(lastRefreshSummary)
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-                .frame(maxWidth: 170, alignment: .trailing)
-
-            Button(action: refreshProfiles) {
-                Image(systemName: "arrow.clockwise")
-                    .font(.headline)
-                    .frame(width: 30, height: 30)
-                    .background(
-                        DashboardPalette.surfaceFill,
-                        in: RoundedRectangle(cornerRadius: DashboardPalette.controlCornerRadius, style: .continuous)
-                    )
-                    .overlay {
-                        RoundedRectangle(cornerRadius: DashboardPalette.controlCornerRadius, style: .continuous)
-                            .strokeBorder(DashboardPalette.hairline, lineWidth: 1)
+    private func meter(_ p: ProviderProfile, _ kind: UsageWindowKind, active: Bool) -> some View {
+        let value = snapshot.read(p, kind)
+        let selected = active && snapshot.metric == kind
+        return VStack(spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                Text(value.duration(kind.displayName))
+                    .font(.system(size: 11)).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Text(value.text)
+                    .font(.callout.weight(selected ? .semibold : .medium))
+                    .monospacedDigit().layoutPriority(1)
+            }
+            GeometryReader { geo in
+                Capsule().fill(.primary.opacity(0.1))
+                    .overlay(alignment: .leading) {
+                        Capsule().fill(selected ? Color.accentColor : Color.secondary.opacity(0.75))
+                            .frame(width: geo.size.width * (value.percent ?? 0) / 100)
                     }
             }
-            .buttonStyle(.plain)
-            .help("Refresh all profiles")
-        }
-        .padding(.horizontal, 4)
-    }
-
-    private var footer: some View {
-        HStack {
-            Button(action: openPings) {
-                Label("Readiness", systemImage: "wave.3.right.circle")
+            .frame(height: 3)
+            HStack(spacing: 3) {
+                Image(systemName: "clock").font(.system(size: 9))
+                Text(value.reset.map { DisplayFormatters.menuReset($0, now: snapshot.now) } ?? "—")
+                    .font(.system(size: 11)).monospacedDigit()
             }
-            .buttonStyle(DashboardFooterButtonStyle(tone: .primary))
-
-            Button(action: openSettings) {
-                Label("Settings", systemImage: "gearshape")
-            }
-            .buttonStyle(DashboardFooterButtonStyle(tone: .primary))
-
-            Spacer()
-
-            Button(role: .destructive, action: quitApp) {
-                Label("Quit", systemImage: "power")
-            }
-            .buttonStyle(DashboardFooterButtonStyle(tone: .secondary))
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 12)
-        .frame(height: DashboardPalette.footerHeight)
-        .frame(maxWidth: .infinity)
+        .frame(width: value.duration(kind.displayName).count > 5 ? 88 : 81)
+        .lineLimit(1)
+        .help(value.resetDescription)
     }
 
-    private var subscriptionSummary: String {
-        let total = model.profiles.count
-        let active = model.profiles.filter { $0.status == .active }.count
-
-        if total == 0 {
-            return "No subscriptions"
-        }
-
-        let noun = total == 1 ? "subscription" : "subscriptions"
-        return "\(total) \(noun) • \(active) active"
-    }
-
-    private var lastRefreshSummary: String {
-        let latest = model.profiles
-            .compactMap(\.lastSuccessfulSyncAt)
-            .max()
-
-        guard let latest else {
-            return "Never refreshed"
-        }
-
-        return "Refreshed \(DisplayFormatters.syncTimestampLabel(for: latest))"
-    }
-
-    private func sortedProfiles(using snapshots: [ProfileUsageSnapshot]) -> [ProviderProfile] {
-        let ranking = Dictionary(
-            uniqueKeysWithValues: snapshots.enumerated().map { index, snapshot in
-                (snapshot.profile.id, snapshot.recommendationScore - Double(index) * 0.001)
-            }
-        )
-
-        return model.profiles.sorted { lhs, rhs in
-            let leftPinned = model.isProfilePinned(lhs)
-            let rightPinned = model.isProfilePinned(rhs)
-            if leftPinned != rightPinned {
-                return leftPinned
-            }
-
-            let leftScore = ranking[lhs.id] ?? -1000
-            let rightScore = ranking[rhs.id] ?? -1000
-
-            if leftScore == rightScore {
-                return lhs.displayName.localizedCaseInsensitiveCompare(rhs.displayName) == .orderedAscending
-            }
-
-            return leftScore > rightScore
-        }
-    }
-
-    private func handleResizePhaseChanged(_ isResizing: Bool) {
-        var transaction = Transaction(animation: nil)
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            frozenDashboardState = isResizing ? liveDashboardState : nil
-        }
-    }
-
-    private func refreshProfiles() {
-        model.refreshAll()
-    }
-
-    private func openSettings() {
-        NSApp.activate(ignoringOtherApps: true)
-        openWindow(id: "settings")
-    }
-
-    private func openPings() {
-        UserDefaults.standard.set(SettingsSection.pings.rawValue, forKey: "settings.selection")
-        NSApp.activate(ignoringOtherApps: true)
-        openWindow(id: "settings")
-    }
-
-    private func quitApp() {
-        NSApplication.shared.terminate(nil)
-    }
-}
-
-private struct DashboardViewState {
-    var snapshots: [ProfileUsageSnapshot]
-    var recommended: ProfileUsageSnapshot?
-    var profiles: [DashboardProfileRowState]
-}
-
-private struct DashboardProfileRowState: Identifiable {
-    var profile: ProviderProfile
-    var usageWindows: [UsageWindow]
-    var isPinned: Bool
-
-    var id: UUID {
-        profile.id
-    }
-
-    var isError: Bool {
-        profile.status == .error
-    }
-}
-
-private struct DashboardFooterButtonStyle: ButtonStyle {
-    enum Tone {
-        case primary
-        case secondary
-    }
-
-    let tone: Tone
-    @Environment(\.isEnabled) private var isEnabled
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .font(.callout)
-            .foregroundStyle(foregroundColor(isPressed: configuration.isPressed))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .contentShape(RoundedRectangle(cornerRadius: DashboardPalette.controlCornerRadius, style: .continuous))
-            .background(
-                backgroundColor(isPressed: configuration.isPressed),
-                in: RoundedRectangle(cornerRadius: DashboardPalette.controlCornerRadius, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: DashboardPalette.controlCornerRadius, style: .continuous)
-                    .strokeBorder(borderColor(isPressed: configuration.isPressed), lineWidth: 1)
-            }
-            .opacity(isEnabled ? 1 : 0.55)
-    }
-
-    private func foregroundColor(isPressed: Bool) -> Color {
-        switch tone {
-        case .primary:
-            return .primary
-        case .secondary:
-            return isPressed ? .primary : .secondary
-        }
-    }
-
-    private func backgroundColor(isPressed: Bool) -> Color {
-        switch tone {
-        case .primary:
-            return isPressed ? DashboardPalette.elevatedFill : DashboardPalette.surfaceFill
-        case .secondary:
-            return isPressed ? DashboardPalette.surfaceFill : Color.clear
-        }
-    }
-
-    private func borderColor(isPressed: Bool) -> Color {
-        switch tone {
-        case .primary:
-            return DashboardPalette.hairline
-        case .secondary:
-            return isPressed ? DashboardPalette.hairline : Color.clear
-        }
-    }
-}
-
-private struct DashboardResizableScrollView<Content: View, Footer: View>: View {
-    @AppStorage("dashboard.scrollHeight") private var persistedScrollHeight = Double(DashboardPalette.scrollMinimumHeight)
-    @State private var dragStartHeight: Double?
-    @State private var liveScrollHeight: Double?
-    var onResizePhaseChanged: (Bool) -> Void = { _ in }
-    @ViewBuilder let content: Content
-    @ViewBuilder let footer: Footer
-
-    var body: some View {
-        VStack(spacing: 0) {
-            ScrollView {
-                content
-            }
-            .padding(.vertical, 3)
-            .frame(height: CGFloat(currentHeight))
-
-            bottomBar
-        }
-        .frame(width: DashboardPalette.contentWidth)
-    }
-
-    private var bottomBar: some View {
-        VStack(spacing: 0) {
-            footer
-            resizeHandle
-        }
-        .background(.thinMaterial)
-    }
-
-    private var resizeHandle: some View {
-        ZStack {
-            Color.clear
-
-            Capsule()
-                .fill(Color.secondary.opacity(0.22))
-                .frame(width: 42, height: 3)
-        }
-        .frame(height: DashboardPalette.resizeHandleHeight)
-        .frame(maxWidth: .infinity)
-        .contentShape(Rectangle())
-        .gesture(resizeGesture)
-        .help("Drag to resize")
-        .accessibilityLabel("Resize dashboard")
-    }
-
-    private var currentHeight: Double {
-        liveScrollHeight ?? clamp(persistedScrollHeight)
-    }
-
-    private var resizeGesture: some Gesture {
-        DragGesture(minimumDistance: 1, coordinateSpace: .global)
-            .onChanged { value in
-                let startHeight = dragStartHeight ?? clamp(persistedScrollHeight)
-                if dragStartHeight == nil {
-                    dragStartHeight = startHeight
-                    onResizePhaseChanged(true)
+    @ViewBuilder private func planAndCredits(_ p: ProviderProfile) -> some View {
+        let plan = p.planLabel
+        let credits = snapshot.creditLabel(for: p, style: .overview)
+        if plan != nil || credits != nil {
+            let full = [plan, credits].compactMap { $0 }.joined(separator: " · ")
+            ViewThatFits(in: .horizontal) {
+                Text(full).fixedSize()
+                VStack(alignment: .leading, spacing: 1) {
+                    if let plan { Text(plan) }
+                    if let credits {
+                        ViewThatFits(in: .horizontal) {
+                            Text(credits).fixedSize()
+                            Text(snapshot.creditLabel(for: p, style: .compact) ?? credits)
+                        }
+                    }
                 }
-
-                updateLiveHeight(startHeight + value.translation.height.rounded())
             }
-            .onEnded { value in
-                let startHeight = dragStartHeight ?? clamp(persistedScrollHeight)
-                commitHeight(startHeight + value.translation.height.rounded())
-            }
-    }
-
-    private func updateLiveHeight(_ height: Double) {
-        let nextHeight = clamp(height)
-        guard liveScrollHeight != nextHeight else {
-            return
-        }
-
-        var transaction = Transaction(animation: nil)
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            liveScrollHeight = nextHeight
+            .font(.system(size: 11)).monospacedDigit()
+            .foregroundStyle(.secondary).lineLimit(1).help(full)
         }
     }
 
-    private func commitHeight(_ height: Double) {
-        let nextHeight = clamp(height)
-        var transaction = Transaction(animation: nil)
-        transaction.disablesAnimations = true
-        withTransaction(transaction) {
-            if persistedScrollHeight != nextHeight {
-                persistedScrollHeight = nextHeight
+    private func list(_ items: [ProviderProfile], selecting: Bool) -> some View {
+        let height: CGFloat = selecting ? 80 : 60
+        return VStack(spacing: 0) {
+            ScrollView {
+                VStack(spacing: 2) {
+                    ForEach(items) { p in
+                        let active = snapshot.active?.id == p.id
+                        let kinds = snapshot.kinds(for: p)
+                        let name = p.menuName(among: snapshot.profiles)
+                        Button {
+                            if selecting { session.propose(p.id, in: snapshot.profiles) }
+                            else { page = .details(p.id) }
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                accountRow(p, name: name, active: active, kinds: kinds)
+                                if selecting, let email = p.email {
+                                    Text(email).font(.callout).foregroundStyle(.secondary)
+                                        .lineLimit(1).truncationMode(.middle)
+                                }
+                            }
+                            .padding(.horizontal, 8).frame(height: height)
+                            .background(.primary.opacity(active ? 0.05 : 0), in: .rect(cornerRadius: 8))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(FeedbackButtonStyle(surface: .row))
+                        .focused($focusedProfile, equals: p.id)
+                        .onKeyPress(.rightArrow) {
+                            guard !selecting else { return .ignored }
+                            page = .details(p.id)
+                            return .handled
+                        }
+                        .disabled(selecting && !snapshot.targets.contains(where: { $0.id == p.id }))
+                        .help([name, p.email == name ? nil : p.email, p.planLabel, snapshot.creditLabel(for: p), DisplayFormatters.syncAgeLabel(for: p.lastSuccessfulSyncAt)]
+                            .compactMap { $0 }.joined(separator: " · "))
+                        .accessibilityLabel(snapshot.accountLabel(for: p))
+                    }
+                }
             }
-            liveScrollHeight = nil
-            dragStartHeight = nil
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(height: CGFloat(min(6, items.count)) * (height + 2) - (items.isEmpty ? 0 : 2))
         }
-        onResizePhaseChanged(false)
     }
 
-    private func clamp(_ height: Double) -> Double {
-        min(
-            max(height, Double(DashboardPalette.scrollMinimumHeight)),
-            Double(DashboardPalette.scrollMaximumHeight)
-        )
-    }
-}
-
-private struct DashboardSurfaceModifier: ViewModifier {
-    var isError = false
-
-    func body(content: Content) -> some View {
-        content
-            .padding(DashboardPalette.surfacePadding)
-            .background(
-                isError ? DashboardPalette.errorSurfaceFill : DashboardPalette.surfaceFill,
-                in: RoundedRectangle(cornerRadius: DashboardPalette.cornerRadius, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: DashboardPalette.cornerRadius, style: .continuous)
-                    .strokeBorder(isError ? DashboardPalette.errorSurfaceBorder : DashboardPalette.hairline, lineWidth: 1)
+    private func accountRow(_ p: ProviderProfile, name: String, active: Bool, kinds: [UsageWindowKind]) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(spacing: 4) {
+                    Text(verbatim: name).font(.system(size: 13, weight: active ? .semibold : .medium))
+                        .lineLimit(1).truncationMode(.middle)
+                    if active || pins.contains(p.id) {
+                        Image(systemName: active ? "checkmark" : "pin.fill")
+                            .font(.caption.weight(.bold)).foregroundStyle(.tint)
+                    }
+                }
+                planAndCredits(p)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if kinds.isEmpty {
+                Text(p.status == .active ? "No limits reported" : p.status.displayName)
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            }
+            ForEach(kinds) { kind in
+                meter(p, kind, active: active)
+            }
+            Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.secondary).opacity(0.7)
+        }
     }
-}
 
-private extension View {
-    func dashboardSurface(isError: Bool = false) -> some View {
-        modifier(DashboardSurfaceModifier(isError: isError))
+    @ViewBuilder private var summary: some View {
+        let value = snapshot.indicator
+        VStack(alignment: .leading, spacing: 3) {
+            Label(value.issue ?? resetText(value), systemImage: value.issue == nil ? "clock" : "info.circle")
+                .fixedSize(horizontal: false, vertical: true)
+                .foregroundStyle(.secondary)
+            if let active = snapshot.active {
+                let other: UsageWindowKind = snapshot.metric == .weekly ? .session : .weekly
+                let reading = snapshot.read(active, other)
+                if reading.percent == 0 {
+                    Text("\(reading.duration(other.displayName)) limit reached")
+                }
+            }
+        }
+        .font(.callout).monospacedDigit()
+        .help(snapshot.accessibility)
+    }
+
+    private func resetText(_ reading: MenuBarState.Reading) -> String {
+        guard let reset = reading.reset else { return "Reset unknown" }
+        let formatter = DateComponentsFormatter()
+        formatter.allowedUnits = [.day, .hour, .minute]
+        formatter.maximumUnitCount = 2
+        formatter.unitsStyle = .abbreviated
+        formatter.zeroFormattingBehavior = .dropAll
+        let seconds = reset.timeIntervalSince(snapshot.now)
+        let wait = seconds < 60 ? "<1m" : formatter.string(from: seconds) ?? "—"
+        let name = reading.duration(snapshot.metric.displayName)
+        return name.count > 4 ? "Resets in \(wait)" : "\(name) resets in \(wait)"
+    }
+
+    @ViewBuilder private var action: some View {
+        let targets = snapshot.targets
+        if targets.isEmpty || !snapshot.online {
+            Button("Profiles…") { settings(.profiles) }
+        } else if targets.count == 1, let target = targets.first, offered == [target.id] {
+            switchButton(target)
+        } else {
+            Button {
+                offered = targets.map(\.id)
+                page = .chooser
+            } label: {
+                Text("Switch…")
+            }.buttonStyle(.bordered)
+        }
+    }
+
+    private func switchButton(_ p: ProviderProfile) -> some View {
+        Button { session.propose(p.id, in: snapshot.profiles) } label: {
+            HStack(spacing: 3) {
+                Text("Switch to")
+                Text(verbatim: p.menuName(among: snapshot.profiles) + "…").lineLimit(1).truncationMode(.middle)
+            }
+            .frame(maxWidth: 118)
+        }
+        .buttonStyle(.bordered)
+        .help("Switch to \(p.menuName(among: snapshot.profiles))…")
+    }
+
+    private func goBack() {
+        let previous = page
+        page = .overview
+        if case .details(let id) = previous { focusedProfile = id }
+    }
+
+    private func back(_ title: String) -> some View {
+        HStack(spacing: 4) {
+            Button("Back", systemImage: "chevron.left", action: goBack)
+                .labelStyle(.iconOnly).buttonStyle(FeedbackButtonStyle(surface: .icon))
+                .keyboardShortcut(.cancelAction).help("Back (Esc)")
+            Text(title).font(.headline).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func details(_ p: ProviderProfile) -> some View {
+        let pinned = pins.contains(p.id)
+        let active = snapshot.active?.id == p.id
+        let status = active ? "Selected" : (p.status == .active ? "Monitoring" : p.status.displayName)
+        let kinds = snapshot.kinds(for: p)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 4) {
+                back(p.menuName(among: snapshot.profiles))
+                Spacer(minLength: 0)
+                Button(pinned ? "Unpin" : "Pin", systemImage: pinned ? "pin.fill" : "pin") {
+                    pin(p)
+                    focusedProfile = nil
+                    page = .overview
+                }
+                    .labelStyle(.iconOnly).buttonStyle(FeedbackButtonStyle(surface: .icon))
+                    .foregroundStyle(pinned ? Color.accentColor : .primary)
+                    .help(pinned ? "Unpin account" : "Pin to top")
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(p.email ?? "No email").textSelection(.enabled)
+                        .lineLimit(2).truncationMode(.middle)
+                    CopyEmailButton(email: p.email)
+                }
+                Text([p.planLabel, snapshot.creditLabel(for: p), status].compactMap { $0 }.joined(separator: " · "))
+                    .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+            .padding(.horizontal, 8)
+            Divider().padding(.horizontal, 6)
+            ForEach(kinds) { kind in
+                let value = snapshot.read(p, kind)
+                HStack(spacing: 8) {
+                    Text(value.duration(kind.displayName)).fontWeight(.medium).frame(minWidth: 36, alignment: .leading)
+                    Text(value.resetDescription).foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
+                    Text(value.text).fontWeight(.semibold)
+                }
+                .monospacedDigit().padding(.horizontal, 8).frame(minHeight: 22)
+            }
+            if kinds.isEmpty { Text("No limits reported").foregroundStyle(.secondary).padding(.leading, 8) }
+            Spacer(minLength: 0)
+            Divider().padding(.horizontal, 6)
+            HStack {
+                Text(p.lastSuccessfulSyncAt == nil ? "Not synced" : "Updated " + DisplayFormatters.syncAgeLabel(for: p.lastSuccessfulSyncAt))
+                    .foregroundStyle(.secondary).font(.callout)
+                Spacer(minLength: 0)
+                if snapshot.targets.contains(where: { $0.id == p.id }) && snapshot.online {
+                    switchButton(p)
+                } else {
+                    Button("Profiles…") { settings(.profiles) }
+                }
+            }
+            .padding(.horizontal, 6)
+        }
+        .frame(minHeight: 195, alignment: .topLeading)
+        .onKeyPress(.leftArrow) { goBack(); return .handled }
     }
 }

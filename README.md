@@ -1,68 +1,63 @@
-# Ligents
+<h1 align="center">Ligents</h1>
 
-local-first macOS menu bar app for people who juggle multiple AI subscriptions and want to know which profile still has room before they hit the wall
+<p align="center"><b>English</b> · <a href="README.ru.md">Русский</a></p>
 
-<img width="546" height="457" alt="image" src="https://github.com/user-attachments/assets/37030591-d585-4b9f-bb02-208fb9ea1786" />
+<p align="center">
+  <a href="Package.swift"><img alt="macOS 14+" src="https://img.shields.io/badge/macOS-14%2B-48576B?style=flat&amp;logo=apple&amp;logoColor=white&amp;labelColor=242932"></a>
+  <a href="Sources/Ligents"><img alt="Swift 6" src="https://img.shields.io/badge/Swift-6-D04930?style=flat&amp;logo=swift&amp;logoColor=white&amp;labelColor=242932"></a>
+  <a href="LICENSE"><img alt="Apache License 2.0" src="https://img.shields.io/badge/Apache-2.0-4167A3?style=flat&amp;labelColor=242932"></a>
+</p>
 
+<p align="center">See remaining limits, credits and reset times for each account in the macOS menu bar.</p>
 
-## Why
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/menu-dark.png">
+    <img src="docs/assets/menu-light.png" width="324" alt="Ligents showing plans, credits and reset times for three profiles">
+  </picture>
+</p>
 
-If you keep separate accounts for work, side projects, clients, or experiments, the annoying part is not the login itself. The annoying part is remembering which profile is close to the limit, which one resets soon, and which session belongs to what.
+## Get started
 
-`Ligents` puts that in one small native app:
+Build with Xcode and Swift 6. To sign in, install the service’s CLI in `/opt/homebrew/bin`, `/usr/local/bin` or `/usr/bin`.
 
-- isolated per-provider profile storage
-- menu bar dashboard with current usage windows
-- browser-based connect flow
-- local notifications when a limit is low, exhausted, or about to reset
-
-The scope is intentionally narrow: local-first macOS utility, no backend, no cloud sync, and no attempt to become a control plane.
-
-## Quick Start
-
-```bash
-swift build
-./script/build_and_run.sh
+```sh
+make run
 ```
 
-When the app opens:
+This installs and opens `~/Applications/Ligents.app`. Click **—** in the menu bar, then choose **Profiles…** → **Add Profile** → **Continue in browser**. Repeat for each account.
 
-1. Open `Settings`.
-2. Add a profile.
-3. Connect the Codex profile in the browser.
-4. Come back to the menu bar and check the current windows there.
+Each percentage shows how much you have left. The time below it is the next reset in your time zone. Checking a profile leaves your active account unchanged.
 
-Useful run modes while working on it:
+## Profiles and alerts
 
-```bash
-./script/build_and_run.sh --logs
-./script/build_and_run.sh --telemetry
-./script/build_and_run.sh --verify
+Open a profile and click **Pin** to move it to the top. Click the pin count to show only pinned profiles. Click again to bring the rest back.
+
+If a profile has only a weekly limit, its [notification settings](docs/assets/notifications.png) show just **Week**.
+
+| With the menu open | Action |
+| --- | --- |
+| `⇧⌘P` | Toggle between pinned and all profiles |
+| `⌘R` | Refresh limits |
+| `⌘,` | Open settings |
+
+`swift test` runs the tests with sample profiles. `make dmg` builds a disk image in `dist/`.
+
+[Apache 2.0](LICENSE) · [Notice](NOTICE)
+
+```text
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣿⣿⡇⢸⣧⠀⠀⡄⢰⡀⣦⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⣿⡿⣸⣿⣿⠀⢨⠇⣿⡇⢹⡆⠘⡄⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⢀⡄⡜⠀⠀⠀⠀⠀⢢⢹⣳⣿⣿⡏⢀⠞⣪⣶⡿⣾⡇⡴⣿⡀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⢠⣾⠁⣿⠀⠀⢰⠀⢠⠸⣥⢿⣿⠟⠁⡰⢞⡋⠁⢁⠀⢡⣵⣿⣗⠀⢀⣴⠶⡄
+⠀⠀⠀⠀⢀⠀⡈⣷⡀⣿⠀⡄⠸⠆⢘⢾⣿⠟⠁⠀⣠⣦⠈⠡⢀⡾⣾⣾⣿⣿⠟⠀⣼⣯⣿⣏
+⠀⠀⠀⠀⢘⠀⠛⠚⠓⠿⠇⢿⣄⢈⣄⣿⣧⣴⣶⣼⣿⣻⣭⣽⣷⣾⡿⢟⣫⣴⠇⠀⣿⣿⣿⡟
+⠀⠀⠀⢼⠼⠗⢉⣉⡀⠶⠀⢀⣷⣿⣿⣾⣿⣿⣿⣿⣿⣿⣿⣿⣻⣽⣾⣿⣿⣛⣴⢾⣿⣿⡿⠁
+⠀⠀⠀⠘⢵⣦⣼⣿⠿⣠⣭⣼⣿⣿⣯⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣻⣾⣿⣿⣼⣾⡿⠁⠀
+⠀⠀⢀⠀⠢⣿⣿⣷⣿⣿⣿⣿⣿⣿⡿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠃⣡⠀⠀⠀
+⠀⠀⠸⣯⡆⢤⢭⣛⡻⢿⣿⣿⣿⣿⣤⣜⣿⣿⣿⣿⡿⠟⢻⣿⣿⣿⣿⣿⣿⣿⣷⢹⣿⡆⠀⠀
+⠀⠀⠀⠿⣯⣿⣟⢿⣿⣿⣿⣿⣿⣿⣿⡿⠟⢛⣩⡤⢖⣵⣿⣿⣿⣿⡿⠿⠛⠛⠉⠉⠉⠀⠀⠀
+⠀⠀⠀⠀⠈⠙⠿⣾⢿⢟⣿⣿⣿⣿⣧⣄⣛⣩⣭⣾⡿⠟⠛⠋⠉⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⢿⣿⣿⣿⣿⣿⣿⡿⠟⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
+⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠙⢻⣿⠿⠛⠁⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀⠀
 ```
-
-## Current State
-
-| Status | Area | What works now | What is next |
-| --- | --- | --- | --- |
-| In progress | Menu bar app | native SwiftUI `MenuBarExtra`, settings window, usage window, diagnostics surface | tighten the UX and remove more scaffold-only edges |
-| In progress | Profiles | isolated local profile directories, editable metadata, local JSON persistence | make profile lifecycle and troubleshooting less rough |
-| In progress | Codex path | isolated `CODEX_HOME`, managed OAuth bootstrap, account read, rate-limit read through a local `codex` runtime | harden auth lifecycle and background refresh behavior |
-| In progress | Alerts | editable per-profile rules, local notifications, dedup state | tune defaults and reduce noisy alerting |
-| Gated | Claude path | isolated `CLAUDE_CONFIG_DIR` groundwork and placeholder profile model | enable only after there is a stable supported usage source |
-
-## Notes
-
-- macOS 14+ target
-- no third-party dependencies right now
-- the build script creates `dist/Ligents.app` and launches it as a regular macOS app bundle
-- Codex support expects an existing local `codex` executable
-- provider names and logos are used for identification only; this project is not affiliated with OpenAI, Anthropic, or other providers
-
-## License
-
-Apache-2.0.
-
-Copyright 2026 Ligents contributors.
-See `LICENSE` and `NOTICE`.
-
-(openai pls dont sue me)
