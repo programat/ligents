@@ -34,7 +34,7 @@ struct ProfileUsageSnapshot: Identifiable, Equatable {
     }
 
     var recommendationSummary: String {
-        "5h \(Int(sessionRemaining.rounded()))% left  •  Week \(Int(weeklyRemaining.rounded()))% left"
+        "Session \(Int(sessionRemaining.rounded()))% left  •  Week \(Int(weeklyRemaining.rounded()))% left"
     }
 
     var displayHandle: String {
@@ -152,7 +152,7 @@ enum ProfileInsights {
         return isLowerCapacityWindow(lhs, rhs)
     }
 
-    private static func isMainCodexWindow(_ window: UsageWindow) -> Bool {
+    static func isMainCodexWindow(_ window: UsageWindow) -> Bool {
         baseProviderWindowID(window.providerWindowId) == "codex"
     }
 

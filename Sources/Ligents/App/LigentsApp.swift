@@ -23,14 +23,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 struct LigentsApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var model = AppModel()
+    @AppStorage(MenuBarState.preference) private var metric = MenuMetric.automatic
 
     var body: some Scene {
-        MenuBarExtra("Ligents", systemImage: "gauge.with.dots.needle.50percent") {
+        let state = model.desktop.menuSnapshot(model.codexProfiles, model.usageWindows, preference: metric)
+        MenuBarExtra {
             MenuBarDashboardView(model: model)
+        } label: {
+            Text(state.indicator.text)
+                .monospacedDigit()
+                .frame(width: 47)
+                .accessibilityLabel(state.accessibility)
+                .help(state.accessibility)
         }
         .menuBarExtraStyle(.window)
 
-        Window("Settings", id: "settings") {
+        Settings {
             SettingsView(model: model)
         }
         .defaultSize(width: SettingsWindowMetrics.idealWidth, height: SettingsWindowMetrics.idealHeight)

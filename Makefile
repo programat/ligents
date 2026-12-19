@@ -5,6 +5,7 @@
 ENV ?= local
 APP_NAME := Ligents
 RUN_SCRIPT := ./script/build_and_run.sh
+DMG_SCRIPT := ./script/package_dmg.sh
 SWIFT ?= swift
 
 COLOUR_GREEN := \033[1;32m
@@ -17,7 +18,7 @@ else
 SWIFT_BUILD_FLAGS :=
 endif
 
-.PHONY: help all all-d all-v build run debug logs telemetry verify clean clean-cache nya
+.PHONY: help all all-d all-v build run debug logs telemetry verify dmg clean clean-cache nya
 
 help: # show info by command
 	@printf "workspace $(COLOUR_BLUE)$(APP_NAME)$(END_COLOUR) Makefile\n"
@@ -36,19 +37,22 @@ build: # build the Swift package
 	@$(SWIFT) build $(SWIFT_BUILD_FLAGS)
 
 run: # build the app bundle and launch it
-	@$(RUN_SCRIPT) run
+	@SWIFT="$(SWIFT)" SWIFT_BUILD_FLAGS="$(SWIFT_BUILD_FLAGS)" $(RUN_SCRIPT) run
 
 debug: # build the app bundle and start lldb
-	@$(RUN_SCRIPT) debug
+	@SWIFT="$(SWIFT)" SWIFT_BUILD_FLAGS="$(SWIFT_BUILD_FLAGS)" $(RUN_SCRIPT) debug
 
 logs: # launch the app and stream process logs
-	@$(RUN_SCRIPT) logs
+	@SWIFT="$(SWIFT)" SWIFT_BUILD_FLAGS="$(SWIFT_BUILD_FLAGS)" $(RUN_SCRIPT) logs
 
 telemetry: # launch the app and stream subsystem telemetry
-	@$(RUN_SCRIPT) telemetry
+	@SWIFT="$(SWIFT)" SWIFT_BUILD_FLAGS="$(SWIFT_BUILD_FLAGS)" $(RUN_SCRIPT) telemetry
 
 verify: # build, launch, and verify the app process starts
-	@$(RUN_SCRIPT) verify
+	@SWIFT="$(SWIFT)" SWIFT_BUILD_FLAGS="$(SWIFT_BUILD_FLAGS)" $(RUN_SCRIPT) verify
+
+dmg: # build a release app bundle and disk image
+	@SWIFT="$(SWIFT)" SWIFT_BUILD_FLAGS="-c release" $(DMG_SCRIPT)
 
 clean: # remove generated project build outputs
 	@rm -rf .build dist

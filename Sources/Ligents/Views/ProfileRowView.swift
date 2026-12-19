@@ -107,7 +107,7 @@ struct ProfileRowView: View {
             if !usageWindows.isEmpty {
                 HStack(spacing: 8) {
                     summaryMetric(
-                        title: "5h",
+                        title: "Session",
                         value: metricValue(for: .session)
                     )
 

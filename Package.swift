@@ -17,6 +17,7 @@ let package = Package(
             resources: [
                 .process("Resources")
             ]
-        )
+        ),
+        .testTarget(name: "LigentsTests", dependencies: ["Ligents"])
     ]
 )

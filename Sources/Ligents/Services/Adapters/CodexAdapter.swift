@@ -42,7 +42,7 @@ struct CodexAdapter: UsageAdapter {
         )
     }
 
-    func refreshUsage(profile: ProviderProfile, storage: ProfileStoragePaths) async throws -> [UsageWindow] {
+    func refreshUsage(profile: ProviderProfile, storage: ProfileStoragePaths) async throws -> UsageReport {
         try await bootstrap(profile: profile, storage: storage)
         guard let codexHome = storage.codexHome else {
             throw AdapterFailure.storageUnavailable("Codex profile storage is missing CODEX_HOME.")
@@ -94,9 +94,9 @@ struct CodexAdapter: UsageAdapter {
         result: CodexRateLimitsReadResult,
         profileId: UUID,
         observedAt: Date = .now
-    ) -> [UsageWindow] {
+    ) -> UsageReport {
         let limits: [(fallbackID: String, limit: CodexRateLimit)]
-        if let rateLimitsByLimitId = result.rateLimitsByLimitId {
+        if let rateLimitsByLimitId = result.rateLimitsByLimitId, !rateLimitsByLimitId.isEmpty {
             limits = rateLimitsByLimitId
                 .map { key, limit in (fallbackID: key, limit: limit) }
                 .sorted { lhs, rhs in
@@ -109,7 +109,7 @@ struct CodexAdapter: UsageAdapter {
             limits = []
         }
 
-        return limits.flatMap { fallbackID, limit -> [UsageWindow] in
+        let windows = limits.flatMap { fallbackID, limit -> [UsageWindow] in
             let limitID = resolvedLimitID(for: limit, fallbackID: fallbackID)
             return [
                 normalizedWindow(
@@ -133,6 +133,15 @@ struct CodexAdapter: UsageAdapter {
             ]
             .compactMap { $0 }
         }
+
+        // Both views can describe the same workspace. Never add balances across buckets.
+        let main = limits.first { resolvedLimitID(for: $0.limit, fallbackID: $0.fallbackID) == "codex" }
+        let legacy = result.rateLimits.flatMap { limit in
+            resolvedLimitID(for: limit, fallbackID: "codex") == "codex" ? limit : nil
+        }
+        let credits = main?.limit.credits ?? legacy?.credits
+        let plan = main?.limit.planType ?? legacy?.planType
+        return UsageReport(windows: windows, credits: credits?.value, planType: plan)
     }
 
     private func normalizedWindow(
@@ -162,7 +171,7 @@ struct CodexAdapter: UsageAdapter {
             resetsAt: resetsAt,
             state: state(for: usedPercent),
             observedAt: observedAt,
-            rawPayloadRef: nil
+            rawPayloadRef: nil, durationMinutes: bucket.windowDurationMins
         )
     }
 

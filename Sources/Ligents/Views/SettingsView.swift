@@ -1,12 +1,13 @@
 import SwiftUI
 
 enum SettingsWindowMetrics {
-    static let minWidth: CGFloat = 920
-    static let idealWidth: CGFloat = 980
-    static let maxWidth: CGFloat = 1180
-    static let minHeight: CGFloat = 620
-    static let idealHeight: CGFloat = 680
-    static let maxHeight: CGFloat = 820
+    static let headerHeight: CGFloat = 44
+    static let minWidth: CGFloat = 678
+    static let idealWidth: CGFloat = 722
+    static let maxWidth: CGFloat = 980
+    static let minHeight: CGFloat = 436
+    static let idealHeight: CGFloat = 478
+    static let maxHeight: CGFloat = 740
 }
 
 struct SettingsView: View {
@@ -29,20 +30,35 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        NavigationSplitView {
-            List(SettingsSection.allCases, selection: selection) { section in
-                Label(section.title, systemImage: section.systemImage)
-                    .tag(section)
+        HStack(spacing: 0) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Ligents")
+                    .font(.system(size: 13, weight: .semibold))
+                    .padding(.horizontal, SettingsLayout.horizontalPadding)
+                    .frame(height: SettingsWindowMetrics.headerHeight)
+                Divider()
+                List(SettingsSection.allCases, selection: selection) { section in
+                    Label(section.title, systemImage: section.systemImage)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.primary)
+                        .tag(section)
+                }
+                .listStyle(.sidebar)
+                .controlSize(.small)
+                .scrollContentBackground(.hidden)
+                .scrollBounceBehavior(.basedOnSize)
             }
-            .listStyle(.sidebar)
-            .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 220)
-        } detail: {
+            .frame(width: 158)
+            .background(.bar)
+            Divider()
             SettingsDetailPane {
                 switch currentSelection {
                 case .profiles:
                     ProfilesSettingsView(model: model)
                 case .pings:
                     PingSettingsView(model: model, selection: selection)
+                case .system:
+                    SystemSettingsView(model: model)
                 case .network:
                     AgentProxySettingsView(model: model)
                 case .notifications:
@@ -52,7 +68,6 @@ struct SettingsView: View {
                 }
             }
         }
-        .navigationSplitViewStyle(.balanced)
         .frame(
             minWidth: SettingsWindowMetrics.minWidth,
             idealWidth: SettingsWindowMetrics.idealWidth,
@@ -80,9 +95,10 @@ private struct SettingsDetailPane<Content: View>: View {
 
 enum SettingsSection: String, CaseIterable, Identifiable {
     case profiles
+    case system
+    case notifications
     case pings
     case network
-    case notifications
     case diagnostics
 
     var id: String { rawValue }
@@ -93,6 +109,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             "Profiles"
         case .pings:
             "Readiness"
+        case .system:
+            "System"
         case .network:
             "Network"
         case .notifications:
@@ -108,6 +126,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
             "person.2"
         case .pings:
             "wave.3.right.circle"
+        case .system:
+            "menubar.rectangle"
         case .network:
             "network"
         case .notifications:

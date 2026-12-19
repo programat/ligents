@@ -5,7 +5,7 @@ struct DaySelectionBar: View {
     let onToggle: (Int) -> Void
 
     private let weekdayOrder = [2, 3, 4, 5, 6, 7, 1]
-    private let pillWidth: CGFloat = 42
+    private let pillWidth: CGFloat = 38
 
     var body: some View {
         ViewThatFits(in: .horizontal) {
@@ -27,26 +27,23 @@ struct DaySelectionBar: View {
     @ViewBuilder
     private var weekdayButtons: some View {
         ForEach(weekdayOrder, id: \.self) { weekday in
-            Button(shortWeekday(weekday)) {
-                onToggle(weekday)
+            let selected = selectedWeekdays.contains(weekday)
+            Button { onToggle(weekday) } label: {
+                Text(shortWeekday(weekday))
+                    .font(.callout.weight(selected ? .semibold : .regular))
+                    .lineLimit(1)
+                    .frame(width: pillWidth, height: 28)
+                    .background(selected ? Color.accentColor.opacity(0.14) : .primary.opacity(0.045),
+                                in: .rect(cornerRadius: 6))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 6)
+                            .strokeBorder(selected ? Color.accentColor.opacity(0.4) : .clear)
+                    }
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.plain)
-            .font(.callout.weight(.medium))
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
-            .frame(width: pillWidth, height: 28)
-            .contentShape(Capsule())
-            .background(
-                selectedWeekdays.contains(weekday) ? Color.accentColor.opacity(0.16) : Color.secondary.opacity(0.08),
-                in: Capsule()
-            )
-            .overlay {
-                Capsule()
-                    .stroke(
-                        selectedWeekdays.contains(weekday) ? Color.accentColor.opacity(0.35) : Color.secondary.opacity(0.14),
-                        lineWidth: 1
-                    )
-            }
+            .buttonStyle(FeedbackButtonStyle(surface: .day))
+            .accessibilityLabel(Calendar.autoupdatingCurrent.standaloneWeekdaySymbols[weekday - 1])
+            .accessibilityAddTraits(selected ? .isSelected : [])
         }
     }
 

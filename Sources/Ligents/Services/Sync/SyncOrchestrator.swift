@@ -25,6 +25,7 @@ struct SyncOrchestrator {
         agentProxySettings: AgentProxySettings = .disabled
     ) async -> ProfileSyncResult {
         var updatedProfile = profile
+        updatedProfile.credits = nil
         let now = Date.now
 
         guard profile.status != .disabled else {
@@ -39,10 +40,14 @@ struct SyncOrchestrator {
             updatedProfile.updatedAt = now
 
             let identity = try await adapter.refreshIdentity(profile: updatedProfile, storage: storage)
-            let windows = try await adapter.refreshUsage(profile: updatedProfile, storage: storage)
+            let usage = try await adapter.refreshUsage(profile: updatedProfile, storage: storage)
 
             updatedProfile.email = identity.email ?? updatedProfile.email
-            updatedProfile.planType = identity.planType ?? updatedProfile.planType
+            let windows = usage.windows
+            updatedProfile.credits = usage.credits
+            let savedPlan = profile.email == updatedProfile.email ? profile.planType : nil
+            updatedProfile.planType = [identity.planType, usage.planType, savedPlan]
+                .compactMap { $0 }.first { ProviderProfile.planLabel($0) != nil }
             updatedProfile.status = .active
             updatedProfile.lastSuccessfulSyncAt = now
             updatedProfile.lastError = nil

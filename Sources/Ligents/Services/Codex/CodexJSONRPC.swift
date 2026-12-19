@@ -89,6 +89,31 @@ struct CodexRateLimit: Decodable, Sendable {
     var limitName: String?
     var primary: CodexRateLimitWindow?
     var secondary: CodexRateLimitWindow?
+    var credits: CodexCredits?
+    var planType: String?
+}
+
+// A missing or malformed optional balance must not discard usable limit windows.
+struct CodexCredits: Decodable, Sendable {
+    private enum CodingKeys: String, CodingKey { case hasCredits, unlimited, balance }
+    let value: CreditBalance?
+
+    init(from decoder: Decoder) {
+        guard let fields = try? decoder.container(keyedBy: CodingKeys.self) else {
+            value = nil
+            return
+        }
+        if (try? fields.decode(Bool.self, forKey: .unlimited)) == true {
+            value = .unlimited
+        } else if (try? fields.decode(Bool.self, forKey: .hasCredits)) != false,
+                  let raw = try? fields.decode(String.self, forKey: .balance),
+                  raw.wholeMatch(of: /[0-9]+(?:\.[0-9]+)?/) != nil,
+                  let amount = Decimal(string: raw, locale: Locale(identifier: "en_US_POSIX")) {
+            value = .amount(amount)
+        } else {
+            value = nil
+        }
+    }
 }
 
 struct CodexRateLimitWindow: Decodable, Sendable {

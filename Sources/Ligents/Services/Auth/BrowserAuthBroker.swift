@@ -101,7 +101,8 @@ struct BrowserAuthBroker {
         sessionId: UUID,
         callbackURL: URL
     ) throws -> URL {
-        var components = URLComponents(url: provider.browserLoginURL, resolvingAgainstBaseURL: false)
+        guard provider == .codex else { throw AdapterFailure.unsupported("Unsupported profile") }
+        var components = URLComponents(string: "https://chatgpt.com/auth/login")
         var queryItems = components?.queryItems ?? []
         queryItems.append(URLQueryItem(name: "ligents_state", value: sessionId.uuidString))
         queryItems.append(URLQueryItem(name: "ligents_callback", value: callbackURL.absoluteString))

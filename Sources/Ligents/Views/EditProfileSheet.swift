@@ -19,39 +19,13 @@ struct EditProfileSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            HStack(alignment: .center, spacing: 12) {
-                Image(systemName: "person.crop.circle")
-                    .font(.title2)
-                    .foregroundStyle(.tint)
-                    .frame(width: 32, height: 32)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Edit Profile")
-                        .font(.title2.weight(.semibold))
-
-                    Text(profile.provider.supportSummary)
-                        .foregroundStyle(.secondary)
-                }
-            }
-
+            Text("Edit profile").font(.headline)
             Form {
-                LabeledContent("Provider") {
-                    HStack(spacing: 8) {
-                        ProviderLogoView(provider: profile.provider, size: 16)
-                        Text(profile.provider.displayName)
-                    }
-                }
-
-                LabeledContent("Connection") {
-                    Text(profile.connectionType.displayName)
-                        .foregroundStyle(.secondary)
-                }
-
                 TextField("Display Name", text: $displayName)
                 TextField("Email", text: $email)
                 TextField("Plan", text: $planType)
             }
-            .formStyle(.grouped)
+            .formStyle(.columns)
 
             HStack {
                 Spacer()
@@ -73,7 +47,7 @@ struct EditProfileSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .padding(22)
-        .frame(width: 460)
+        .padding(18)
+        .frame(width: 360)
     }
 }

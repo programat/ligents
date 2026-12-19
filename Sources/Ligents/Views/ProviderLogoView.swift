@@ -33,14 +33,12 @@ struct ProviderLogoView: View {
     }
 
     private var image: NSImage? {
-        guard let url = Bundle.module.url(
-            forResource: provider.logoResourceName,
-            withExtension: "svg"
-        ) else {
-            return nil
-        }
-
-        guard let image = NSImage(contentsOf: url) else {
+        guard
+            let bundleURL = Bundle.main.url(forResource: "Ligents_Ligents", withExtension: "bundle"),
+            let bundle = Bundle(url: bundleURL),
+            let logoURL = bundle.url(forResource: provider.logoResourceName, withExtension: "svg"),
+            let image = NSImage(contentsOf: logoURL)
+        else {
             return nil
         }
 
