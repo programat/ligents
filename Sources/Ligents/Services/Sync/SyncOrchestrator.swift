@@ -22,7 +22,8 @@ struct SyncOrchestrator {
     func refresh(
         profile: ProviderProfile,
         currentUsageWindows: [UsageWindow],
-        agentProxySettings: AgentProxySettings = .disabled
+        agentProxySettings: AgentProxySettings = .disabled,
+        borrowed: URL? = nil
     ) async -> ProfileSyncResult {
         var updatedProfile = profile
         updatedProfile.credits = nil
@@ -39,8 +40,29 @@ struct SyncOrchestrator {
             updatedProfile.status = .syncing
             updatedProfile.updatedAt = now
 
-            let identity = try await adapter.refreshIdentity(profile: updatedProfile, storage: storage)
-            let usage = try await adapter.refreshUsage(profile: updatedProfile, storage: storage)
+            let identity: IdentityState
+            let usage: UsageReport
+            if let borrowed {
+                // No cached client or forced login refresh for the shared sign-in.
+                let client = CodexAppServerClient(
+                    executablePath: try CodexRuntimeResolver().resolveExecutablePath(),
+                    codexHome: borrowed, agentProxySettings: agentProxySettings)
+                do {
+                    guard let account = try await client.accountRead(refreshToken: false).account,
+                          account.email == profile.email else { throw SwitchBlock.changed }
+                    identity = IdentityState(profileId: profile.id, provider: profile.provider,
+                                             email: account.email, planType: account.planType,
+                                             isAuthenticated: true, observedAt: .now, message: nil)
+                    usage = CodexAdapter().normalize(result: try await client.rateLimitsRead(), profileId: profile.id)
+                    await client.close()
+                } catch {
+                    await client.close()
+                    throw error
+                }
+            } else {
+                identity = try await adapter.refreshIdentity(profile: updatedProfile, storage: storage)
+                usage = try await adapter.refreshUsage(profile: updatedProfile, storage: storage)
+            }
 
             updatedProfile.email = identity.email ?? updatedProfile.email
             let windows = usage.windows

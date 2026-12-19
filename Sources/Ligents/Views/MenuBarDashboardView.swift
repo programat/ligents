@@ -400,7 +400,7 @@ struct AccountMenu: View {
     private func details(_ p: ProviderProfile) -> some View {
         let pinned = pins.contains(p.id)
         let active = snapshot.active?.id == p.id
-        let status = active ? "Active" : (p.status == .active ? "Monitoring" : p.status.displayName)
+        let status = active ? "Selected" : (p.status == .active ? "Monitoring" : p.status.displayName)
         let kinds = snapshot.kinds(for: p)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 4) {

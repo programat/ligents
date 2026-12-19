@@ -6,12 +6,14 @@ struct SwitchRequest: Equatable, Identifiable {
     let source: ProviderProfile
     let destination: ProviderProfile
     let generation: UInt64
+    var sourceBinding: DesktopBinding?
+    var destinationBinding: DesktopBinding?
 }
 
 enum SwitchPhase: String {
     case checking = "Checking account"
-    case restarting = "Restarting Codex"
-    case verifying = "Verifying sign-in"
+    case restarting = "Changing sign-in"
+    case verifying = "Checking local sign-in"
     case recovering = "Restoring previous sign-in"
 }
 
@@ -22,18 +24,6 @@ enum SwitchOutcome {
     case unknown
 }
 
-// The enrollment provider owns a separate, short-lived login client. It must
-// stop refreshing credentials before it hands the verified session back.
-struct DesktopEnrollment {
-    let identity: DesktopIdentity
-    let email: String
-    let credential: Data
-}
-
-@MainActor protocol DesktopEnrollmentProvider {
-    func authorize(_ profile: ProviderProfile) async throws -> DesktopEnrollment
-}
-
 @MainActor
 protocol DesktopConnection: AnyObject {
     func currentIdentity() async -> DesktopIdentity?
@@ -42,11 +32,15 @@ protocol DesktopConnection: AnyObject {
 
 @MainActor @Observable
 final class DesktopSession {
-    // No production tuple is approved. Only isolated tests provide a connection.
+    private let defaults: UserDefaults?
+    private static let bindingsKey = "desktop.linkedProfiles.v1"
+    var readyToSwitch: (SwitchRequest) -> Bool = { _ in true }
+    var manualMode: Bool { defaults != nil }
     private let connection: (any DesktopConnection)?
-    private let enrollment: (any DesktopEnrollmentProvider)?
+    let savedProfiles: SavedProfiles?
     private let vault: any DesktopVault
-    private(set) var linking: UUID?
+    private(set) var connectionHint: String?
+    private(set) var needsReview = false
     private var resolver: DesktopAccountResolver
     private(set) var request: SwitchRequest?
     private(set) var phase: SwitchPhase?
@@ -60,47 +54,63 @@ final class DesktopSession {
     private(set) var now = Date.now
 
     init(connection: (any DesktopConnection)? = nil, resolver: DesktopAccountResolver = .init(),
-         enrollment: (any DesktopEnrollmentProvider)? = nil, vault: any DesktopVault = KeychainDesktopVault()) {
-        self.enrollment = enrollment
+         savedProfiles: SavedProfiles? = nil, vault: any DesktopVault = KeychainDesktopVault(),
+         defaults: UserDefaults? = nil) {
+        self.defaults = defaults
+        self.savedProfiles = savedProfiles
         self.vault = vault
         self.connection = connection
         self.resolver = resolver
+        if let data = defaults?.data(forKey: Self.bindingsKey),
+           let links = try? JSONDecoder().decode([UUID: DesktopBinding].self, from: data) {
+            self.resolver.restore(links)
+        }
     }
 
-    var canEnroll: Bool { connection != nil && enrollment != nil }
+    private func persistBindings() {
+        defaults?.set(try? JSONEncoder().encode(resolver.bindings), forKey: Self.bindingsKey)
+    }
 
-    func link(_ profile: ProviderProfile, consent: Bool, current: () -> ProviderProfile?) async {
-        guard consent, online, canEnroll, let enrollment, phase == nil, request == nil,
-              linking == nil, profile.status == .active, profile.provider == .codex,
-              profile.email != nil, resolver.bindings[profile.id] == nil else { return }
-        retryTarget = nil
-        linking = profile.id
-        defer { linking = nil }
-        do {
-            let grant = try await enrollment.authorize(profile)
-            var updated = resolver
-            guard let live = current(), live.id == profile.id, live.email == profile.email,
-                  live.status == .active, !grant.credential.isEmpty,
-                  updated.link(grant.identity, email: grant.email, to: live, consent: consent) else {
-                message = SwitchBlock.changed.rawValue
-                return
-            }
-            try vault.store(grant.credential, for: live.id)
-            resolver = updated
-            message = "Desktop access linked."
-            check()
-        } catch {
-            message = "Couldn’t link Desktop access. Check the account and Keychain."
+    // Only identities are retained here. Resolve the current grant under
+    // the switch lease, since monitoring can refresh it after enrollment.
+    func useSavedProfiles(_ profiles: [ProviderProfile], consent: Bool) {
+        guard consent, let savedProfiles, phase == nil, request == nil else { return }
+        let candidates = profiles.filter { $0.provider == .codex && $0.status == .active }
+        let entries = candidates.compactMap { profile -> (ProviderProfile, DesktopBinding)? in
+            guard let binding = try? savedProfiles.binding(profile) else { return nil }
+            return (profile, binding)
         }
+        var updated = resolver
+        var count = 0
+        for (profile, binding) in entries {
+            guard entries.filter({ $0.1.identity == binding.identity }).count == 1,
+                  updated.bindings[profile.id] == nil,
+                  updated.link(binding.identity, email: binding.email, to: profile, consent: consent) else { continue }
+            count += 1
+        }
+        guard count > 0 else {
+            message = "No new saved sign-ins. Check the profiles and reconnect expired accounts."
+            return
+        }
+        resolver = updated
+        persistBindings()
+        retryTarget = nil
+        message = entries.count < candidates.count ? SwitchBlock.profile.rawValue : nil
+        check()
     }
 
     @discardableResult
     func unlink(_ profile: UUID) -> Bool {
-        guard phase == nil, linking == nil, request == nil else { return false }
+        guard phase == nil, request == nil else { return false }
         guard resolver.bindings[profile] != nil else { return true }
+        if let engine = connection as? DesktopSwitch, engine.isLent(profile) {
+            message = "Switch to another profile before removing this login."
+            return false
+        }
         do {
             try vault.revoke(profile)
             resolver.revoke(profile)
+            persistBindings()
             message = "Desktop access removed. Current sign-in unchanged."
             check()
             return true
@@ -129,12 +139,41 @@ final class DesktopSession {
         }
     }
 
+    func isLent(_ id: UUID) -> Bool {
+        (connection as? DesktopSwitch)?.isLent(id) == true
+    }
+
+    func borrowedHome(_ profile: ProviderProfile) throws -> URL? {
+        guard let engine = connection as? DesktopSwitch else { return nil }
+        return try engine.monitorHome(for: profile, binding: resolver.bindings[profile.id])
+    }
+
+    func acknowledge() {
+        guard needsReview, request == nil, phase == nil,
+              let engine = connection as? DesktopSwitch else { return }
+        do {
+            try engine.keepCurrent(links: resolver.bindings)
+            message = nil
+            check()
+        } catch { message = (error as? SwitchBlock)?.rawValue ?? SwitchBlock.pending.rawValue }
+    }
+
     func check() {
         now = .now
-        guard phase == nil, let connection else { return }
+        guard phase == nil, request == nil, let connection else { return }
+        if manualMode && resolver.bindings.isEmpty {
+            connectionHint = nil
+            needsReview = false
+            return
+        }
         let ticket = resolver.invalidate()
         Task {
             let response = await connection.currentIdentity()
+            guard resolver.generation == ticket else { return }
+            if manualMode, let engine = connection as? DesktopSwitch {
+                connectionHint = engine.problem?.rawValue
+                needsReview = engine.problem == .pending
+            }
             resolver.receive(response, generation: ticket)
         }
     }
@@ -156,11 +195,12 @@ final class DesktopSession {
 
     func propose(_ target: UUID, in profiles: [ProviderProfile]) {
         let state = snapshot(profiles, [], metric: .session)
-        guard phase == nil, linking == nil, request == nil, let source = state.active,
+        guard phase == nil, request == nil, let source = state.active,
               let destination = state.targets.first(where: { $0.id == target }) else { return }
         retryTarget = nil
         message = nil
-        request = .init(source: source, destination: destination, generation: resolver.generation)
+        request = .init(source: source, destination: destination, generation: resolver.generation,
+                        sourceBinding: resolver.bindings[source.id], destinationBinding: resolver.bindings[destination.id])
     }
 
     func cancel() {
@@ -181,7 +221,20 @@ final class DesktopSession {
             message = "Account or connection changed. Review profiles and try again."
             return
         }
+        guard readyToSwitch(request) else {
+            self.request = nil
+            message = "Wait for the profile update to finish, then retry."
+            retryTarget = request.destination.id
+            return
+        }
         phase = .checking
+        if savedProfiles != nil {
+            for profile in [request.source, request.destination] {
+                if let home = try? savedProfiles?.files(profile).home {
+                    await CodexClientPool.shared.closeClients(for: home)
+                }
+            }
+        }
         let ticket = resolver.invalidate()
         let result = await connection.perform(request) { [weak self] stage in self?.phase = stage }
         self.request = nil
@@ -189,7 +242,9 @@ final class DesktopSession {
         switch result {
         case let .verified(id) where resolver.bindings[request.destination.id]?.identity == id:
             resolver.receive(id, generation: ticket)
-            message = "Switched to \(request.destination.menuName(among: profiles))"
+            message = manualMode ? "Opened Desktop. Check the account before sending." :
+                "Switched to \(request.destination.menuName(among: profiles))"
+            guard !manualMode else { return }
             clearSuccess = Task { [weak self] in
                 do { try await Task.sleep(for: .seconds(2)) } catch { return }
                 self?.message = nil
@@ -203,7 +258,8 @@ final class DesktopSession {
             message = reason.rawValue
             check()
         default:
-            message = "Sign-in unverified. Check your account in Desktop before continuing."
+            message = "Check the current sign-in in Desktop, then review Profiles."
+            if manualMode { check() }
         }
     }
 }

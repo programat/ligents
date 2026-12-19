@@ -1,21 +1,30 @@
 import Foundation
 
-struct DesktopIdentity: Equatable, Hashable, Sendable {
+struct DesktopIdentity: Codable, Equatable, Hashable, Sendable {
     let user: String
     let workspace: String
 }
 
-struct DesktopBinding: Equatable, Sendable {
+struct DesktopBinding: Codable, Equatable, Sendable {
     let identity: DesktopIdentity
     let email: String
 }
 
-// Only the connected Desktop may attest an identity. Monitoring OAuth, email
-// guesses, pins and the last selected profile are never identity evidence.
+// An explicitly linked identity selects a local sign-in. A file match
+// alone cannot prove which account a running client uses for requests.
 struct DesktopAccountResolver {
     private(set) var generation: UInt64 = 0
     private(set) var confirmed: DesktopIdentity?
     private(set) var bindings: [UUID: DesktopBinding] = [:]
+
+    mutating func restore(_ saved: [UUID: DesktopBinding]) {
+        bindings = saved.filter { entry in
+            !entry.value.email.isEmpty && !entry.value.identity.user.isEmpty &&
+            !entry.value.identity.workspace.isEmpty &&
+            saved.values.filter { $0.identity == entry.value.identity }.count == 1
+        }
+        invalidate()
+    }
 
     @discardableResult
     mutating func invalidate() -> UInt64 {
@@ -110,7 +119,7 @@ struct MenuBarState {
         if switching { return .unknown("Verifying Desktop sign-in…") }
         if !online { return .unknown("Offline") }
         guard let active else {
-            return .unknown(supported ? "Verify sign-in in Profiles." :
+            return .unknown(supported ? (desktop.bindings.isEmpty ? "Use saved profiles" : "Check Desktop sign-in") :
                 "Monitoring only")
         }
         return read(active, metric)
@@ -169,7 +178,7 @@ struct MenuBarState {
             if value.reset == nil, value.issue != nil { return "\(name), \(remaining)" }
             return "\(name), \(remaining), \(value.resetDescription)"
         }
-        let status = active?.id == profile.id ? "active in Desktop" : profile.status.displayName
+        let status = active?.id == profile.id ? "selected local sign-in" : profile.status.displayName
         let metadata = [profile.planLabel, creditLabel(for: profile)].compactMap { $0 }
         return ([profile.menuName(among: profiles), status] + metadata + limits)
             .joined(separator: ", ")

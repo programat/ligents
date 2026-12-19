@@ -30,13 +30,13 @@ struct SwitchPanel: View {
                     if let phase = session.phase {
                         progress(phase)
                     } else {
-                        Text("Finish tasks before restarting Codex. CLI and IDE sign-ins may also change.")
-                        Text("Chats, memory and skills stay shared. Your next message may share context with \(destination).")
+                        Text("Quit Desktop, CLI and IDE sessions first. Ligents saves the current login in Keychain and replaces their shared sign-in.")
+                        Text("Local context may be visible to \(destination). Some chats may stay with the previous account.")
                             .foregroundStyle(.secondary)
                         HStack {
                             Spacer()
                             Button("Cancel") { session.cancel() }.keyboardShortcut(.cancelAction)
-                            Button("Restart Codex and switch") {
+                            Button("Switch & Open") {
                                 Task { await session.confirm(in: profiles) }
                             }
                             .buttonStyle(.borderedProminent)

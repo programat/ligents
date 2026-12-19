@@ -1,38 +1,26 @@
-# Desktop compatibility
+# Manual Desktop switching
 
-Ligents ships in monitoring mode. There are **no certified switching configurations**.
-A monitored profile is not proof of the active Desktop account.
+This is an opt-in local test for Desktop 26.1215.40051 on macOS with a single browser login in the default file store. Live acceptance is pending. Other versions, custom homes, API keys, multiple saved sessions and keyring storage are outside the test.
 
-| Evidence | Check | Result and safe behavior |
-| --- | --- | --- |
-| macOS 26.3.1 arm64, Desktop 26.1215.40051 | Compare bundle version and runtime with the approved matrix | No approved tuple. Do not import or change credentials. |
-| CLI 0.178.0 and bundled 0.179.0-alpha.5.1 | Compare generated app-server request and account types | Both expose account/read, login/start under account, and thread/loaded/list. No account/switch observed. A separate server reports its own session. Nullable email and workspace name cannot prove a stable user/workspace pair. Show a dash. |
-| Storage | A regular 0600 file existed. No explicit top-level store override observed. | File presence alone cannot establish ownership or effective storage. Never change storage settings. |
-| Busy state | A list of loaded threads is not a global busy signal | Missing authoritative idle proof blocks restart. |
-| Other writers | An app lock cannot exclude CLI and IDE writers | Missing exclusive access blocks writes even with an idle app. |
+## Try it
 
-## Acceptance still required
+1. Choose **Profiles → Use saved profiles… → Use profiles**. Include the account currently signed in to Desktop. Disabled, ambiguous and mismatched profiles are skipped. Use **Connect** only to replace an expired login.
+2. Finish active work. Quit Desktop with **⌘Q** and close CLI and IDE sessions that use its sign-in.
+3. Choose **Switch…** in the menu or **Profiles**. Check the destination address, then choose **Switch & Open**. Check the account and workspace in Desktop before sending a message.
+4. Repeat in reverse. To remove a link, first switch away from that profile, then click **Remove Desktop access**. This removes its recovery copy from Keychain and keeps its monitoring login.
 
-On a separately approved, isolated installation, record the versions, storage mode, identity and activity signals, and exclusive ownership evidence. Use two authorized accounts and synthetic data. Check Personal → TISIT → Personal, first with native sign-in, then with the candidate integration. Record pass/fail for the same thread ID, a random phrase unique to that thread, a fresh memory-only fact per direction, a local test skill and independent proof of the account serving the next request. Repeat after token rotation and reboot. Do not collect tokens, prompts or user identifiers in reports. A CLI resume or a file on disk does not pass this gate.
+The checkmark identifies the selected local login. It cannot prove which user will serve a request. A different account may see local project context, memory or skills. Individual chats may remain tied to their original user. Ligents does not copy or reassign chats.
 
-## Isolated validation
+## What changes
 
-The Swift tests use an application-independent runtime storing only synthetic
-markers in a fresh temporary directory. They never read external credentials.
-The mock vault and the system Keychain adapter are separate. Keychain access
-and the application lifecycle are unverified on a live installation.
+Linking stores profile identities only. Each switch checks the saved login again. While Desktop uses a profile, Ligents checks its limits against the selected local login without forcing a refresh. It pauses scheduled pings for that profile. Switching away returns any rotated login to the profile only if its original sign-in has not changed independently.
 
-| Input | Expected result |
-| --- | --- |
-| Valid fixture, original credential rotated during use | Both directions verified, the newer source marker survives |
-| Unknown version, mode, owner mismatch, symlink, API key or malformed fixture | Reject without replacing the file |
-| Busy, concurrent writer, timeout or missing vault entry | No commit |
-| Verification failure while the transaction still owns the file | Restore the previous marker and verify it |
-| External change or interrupted journal | Keep the external value and block retries pending manual review |
+At confirmation, Ligents checks for running clients, saves the latest outgoing login to Keychain and replaces the local sign-in under the shared file lock. It opens Desktop and checks the local identity again. Other programs that ignore the lock can still interfere. Ligents never force-quits Desktop or sends a test message.
 
-Saved credentials must be independent of monitoring sessions. Removing a
-switching credential must leave the monitored profile and active Desktop
-untouched. An unfinished journal is never permission to replay a write.
-If interrupted, check the sign-in in Desktop, retain the current session
-and keep switching disabled until the state can be reconciled. Never copy
-credentials, chat contents or raw OAuth responses into a diagnostic report.
+## Recovery
+
+If opening fails, Ligents can restore the previous sign-in only while Desktop is closed and the file still matches the replacement. If the result is uncertain, check the account in Desktop. Quit it, then use **Profiles → Review interrupted switch… → Keep current sign-in**. This clears the pending operation without replaying it or replacing a file. If the account does not match either profile, sign in normally to one of them first.
+
+## Test coverage
+
+The tests use temporary profiles, an in-memory vault and a simulated launcher. They cover switching without a browser, login rotation, mismatches, rollback and interrupted operations. Real Keychain access, launch, routing and chat continuity still need a manual check.

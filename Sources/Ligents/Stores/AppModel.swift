@@ -20,7 +20,7 @@ final class AppModel {
         )
     }
 
-    let desktop = DesktopSession()
+    let desktop: DesktopSession
     var profiles: [ProviderProfile] = []
     // Retain legacy records in persisted state without offering them in the UI.
     var codexProfiles: [ProviderProfile] { profiles.filter { $0.provider == .codex } }
@@ -53,18 +53,31 @@ final class AppModel {
     private var codexLoginMonitorTasks: [UUID: Task<Void, Never>] = [:]
     private var activePingTasks: [UUID: Task<Void, Never>] = [:]
     private var activeRefreshProfileIDs: Set<UUID> = []
+    private var startingLogin = Set<UUID>()
     private var idleSleepActivity: NSObjectProtocol?
 
     private let isolated: Bool
 
     // Rendering fixtures must never bootstrap a live store or background clients.
-    init(preview state: AppPersistenceState) {
+    init(preview state: AppPersistenceState, desktop: DesktopSession = DesktopSession()) {
         isolated = true
+        self.desktop = desktop
         install(state)
     }
 
     init() {
         isolated = false
+        desktop = .manual()
+        desktop.readyToSwitch = { [weak self] request in
+            guard let self else { return false }
+            return [request.source, request.destination].allSatisfy { candidate in
+                !self.activeRefreshProfileIDs.contains(candidate.id) && !self.startingLogin.contains(candidate.id) &&
+                self.activePingTasks[candidate.id] == nil &&
+                self.activeCodexLoginClients[candidate.id] == nil &&
+                self.profiles.contains { $0.id == candidate.id && $0.email == candidate.email &&
+                    $0.status == candidate.status && $0.storageNamespace == candidate.storageNamespace }
+            }
+        }
         desktop.start()
         load()
         URLCallbackCenter.shared.handler = { [weak self] url in
@@ -298,6 +311,7 @@ final class AppModel {
     }
 
     func setProfileEnabled(_ profile: ProviderProfile, enabled: Bool) {
+        guard desktop.phase == nil, !desktop.isLent(profile.id) else { return }
         guard let index = profiles.firstIndex(where: { $0.id == profile.id }) else {
             return
         }
@@ -332,6 +346,7 @@ final class AppModel {
             return
         }
 
+        guard desktop.phase == nil, !desktop.isLent(profile.id) else { return }
         let trimmedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedEmail = email?.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedPlan = planType?.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -429,6 +444,7 @@ final class AppModel {
     }
 
     func startBrowserAuth(for profile: ProviderProfile) {
+        guard desktop.phase == nil, !desktop.isLent(profile.id) else { return }
         guard let index = profiles.firstIndex(where: { $0.id == profile.id }) else {
             return
         }
@@ -471,9 +487,10 @@ final class AppModel {
 
     private func startCodexLogin(for profile: ProviderProfile) async {
         let profileId = profile.id
-        guard let index = profiles.firstIndex(where: { $0.id == profileId }) else {
-            return
-        }
+        guard desktop.phase == nil, !desktop.isLent(profileId),
+              let index = profiles.firstIndex(where: { $0.id == profileId }),
+              startingLogin.insert(profileId).inserted else { return }
+        defer { startingLogin.remove(profileId) }
 
         do {
             let storage = try storageResolver.ensureDirectories(for: profiles[index])
@@ -755,7 +772,7 @@ final class AppModel {
         preserveAuthenticatingOnAuthRequired: Bool,
         saveChanges: Bool
     ) async -> ProfileRefreshOutcome {
-        guard beginProfileRefresh(profileId) else {
+        guard desktop.phase == nil, beginProfileRefresh(profileId) else {
             return .skipped
         }
         defer {
@@ -771,6 +788,10 @@ final class AppModel {
             return .skipped
         }
 
+        let borrowed: URL?
+        do { borrowed = try desktop.borrowedHome(profile) }
+        catch { return .skipped }
+
         let baseProfile = profile
         let previousWindows = usageWindows(for: profile.id)
         let priorStatus = profile.status
@@ -785,7 +806,8 @@ final class AppModel {
         let result = await syncOrchestrator.refresh(
             profile: profiles[profileIndex],
             currentUsageWindows: previousWindows,
-            agentProxySettings: agentProxySettings
+            agentProxySettings: agentProxySettings,
+            borrowed: borrowed
         )
 
         guard let currentProfileIndex = profiles.firstIndex(where: { $0.id == profileId }),
@@ -794,6 +816,13 @@ final class AppModel {
             return .skipped
         }
 
+        if let borrowed, (try? desktop.borrowedHome(profile)) != borrowed {
+            if profiles[currentProfileIndex].status == .syncing {
+                profiles[currentProfileIndex].status = priorStatus
+            }
+            desktop.check()
+            return .skipped
+        }
         var appliedResult = result
         if result.snapshot == nil,
            result.profile.provider == .codex,
@@ -1123,7 +1152,7 @@ final class AppModel {
         scheduledFor: Date,
         trigger: PingTriggerSource
     ) {
-        guard activePingTasks[profileId] == nil else {
+        guard desktop.phase == nil, !desktop.isLent(profileId), activePingTasks[profileId] == nil else {
             return
         }
 

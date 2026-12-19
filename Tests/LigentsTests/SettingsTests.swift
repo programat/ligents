@@ -76,7 +76,9 @@ import Testing
                       triggerType: .onRestored, soundName: kind == .weekly ? "Glass" : "Funk", enabled: true)
         }
     }
-    let model = AppModel(preview: prior)
+    let demo = DesktopSession(connection: TestConnection(),
+                              savedProfiles: SavedProfiles(root: URL(fileURLWithPath: directory)))
+    let model = AppModel(preview: prior, desktop: demo)
     let firstRule = try #require(prior.alertRules.first)
     let pages = [
         "setup": AnyView(PingSuggestionSheet(model: model, profiles: prior.profiles)),

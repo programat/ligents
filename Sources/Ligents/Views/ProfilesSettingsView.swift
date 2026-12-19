@@ -4,7 +4,8 @@ struct ProfilesSettingsView: View {
     @Bindable var model: AppModel
     @State private var isAddingProfile = false
     @State private var pendingRemoval: ProviderProfile?
-    @State private var pendingLink: ProviderProfile?
+    @State private var confirmRecovery = false
+    @State private var confirmSaved = false
     @State private var editingProfile: ProviderProfile?
     @State var expandedProfileIDs: Set<UUID> = []
 
@@ -36,21 +37,25 @@ struct ProfilesSettingsView: View {
                         if model.desktop.request != nil || model.desktop.message != nil {
                             SwitchPanel(session: model.desktop, profiles: model.codexProfiles)
                         }
+                        if model.desktop.savedProfiles != nil && model.codexProfiles.contains(where: {
+                            $0.status == .active && state.desktop.bindings[$0.id] == nil
+                        }) {
+                            Button("Use saved profiles…", systemImage: "arrow.left.arrow.right") {
+                                confirmSaved = true
+                            }.disabled(model.desktop.request != nil)
+                        }
+                        if model.desktop.needsReview {
+                            Button("Review interrupted switch…") { confirmRecovery = true }
+                        }
                         ForEach(model.codexProfiles) { profile in
                             ProfileSettingsRow(
                                 profile: profile,
-                                desktopEnabled: model.desktop.canEnroll && profile.provider == .codex,
+                                name: profile.menuName(among: model.codexProfiles),
                                 linked: state.desktop.bindings[profile.id] != nil,
-                                linking: model.desktop.linking == profile.id,
-                                manageAccess: {
-                                    if state.desktop.bindings[profile.id] != nil {
-                                        model.desktop.unlink(profile.id)
-                                    } else {
-                                        pendingLink = profile
-                                    }
-                                },
+                                locked: model.desktop.request != nil || model.desktop.isLent(profile.id),
+                                manageAccess: { model.desktop.unlink(profile.id) },
                                 isActive: state.active?.id == profile.id,
-                                canSwitch: state.targets.contains { $0.id == profile.id } && state.online,
+                                canSwitch: state.targets.contains { $0.id == profile.id } && state.online && model.desktop.request == nil,
                                 onSwitch: { model.desktop.propose(profile.id, in: model.codexProfiles) },
                                 storagePath: model.profileStoragePath(for: profile),
                                 runtimePath: model.providerRuntimePath(for: profile),
@@ -75,8 +80,14 @@ struct ProfilesSettingsView: View {
                             )
                         }
                     } footer: {
-                        if !state.supported {
-                            Text("Desktop switching unavailable in this build.")
+                        if let hint = model.desktop.connectionHint {
+                            Text(hint).fixedSize(horizontal: false, vertical: true)
+                        } else if state.supported && state.active == nil {
+                            Text("Include the account currently signed in to Desktop.")
+                        } else if state.supported && state.targets.isEmpty {
+                            Text("Connect another profile to switch accounts.")
+                        } else if let active = state.active, model.desktop.isLent(active.id) {
+                            Text("Switch away before editing this profile. Scheduled pings for it are paused.")
                         }
                     }
                 }
@@ -92,19 +103,17 @@ struct ProfilesSettingsView: View {
         } message: { profile in
             Text("This removes \(profile.displayName) and its local Ligents data from this Mac.")
         }
-        .alert("Link Desktop access?", isPresented: Binding(
-            get: { pendingLink != nil }, set: { if !$0 { pendingLink = nil } }
-        ), presenting: pendingLink) { profile in
-            Button("Continue") {
-                Task {
-                    await model.desktop.link(profile, consent: true) {
-                        model.codexProfiles.first { $0.id == profile.id }
-                    }
-                }
-            }
+        .alert("Keep the current sign-in?", isPresented: $confirmRecovery) {
+            Button("Keep current sign-in") { model.desktop.acknowledge() }
             Button("Cancel", role: .cancel) {}
-        } message: { profile in
-            Text("Sign in separately as \(profile.email ?? profile.displayName). Ligents will keep the switching credential in Keychain. Chats, memory and skills stay shared across Desktop sign-ins.")
+        } message: {
+            Text("Check the account in Desktop, then quit it. This clears the interrupted switch without replacing your sign-in.")
+        }
+        .alert("Use saved profiles?", isPresented: $confirmSaved) {
+            Button("Use profiles") { model.desktop.useSavedProfiles(model.codexProfiles, consent: true) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Enable switching for connected profiles and check the current Desktop sign-in. Each switch still needs confirmation.")
         }
         .sheet(isPresented: $isAddingProfile) {
             AddProfileSheet(model: model)
@@ -125,9 +134,9 @@ struct ProfilesSettingsView: View {
 
 private struct ProfileSettingsRow: View {
     let profile: ProviderProfile
-    let desktopEnabled: Bool
+    let name: String
     let linked: Bool
-    let linking: Bool
+    let locked: Bool
     let manageAccess: () -> Void
     let isActive: Bool
     let canSwitch: Bool
@@ -151,7 +160,7 @@ private struct ProfileSettingsRow: View {
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 3) {
                             HStack(alignment: .firstTextBaseline, spacing: 7) {
-                                Text(profile.displayName).font(.headline)
+                                Text(name).font(.headline).truncationMode(.middle)
                                 if let plan = profile.planLabel {
                                     Text(plan).font(.callout).foregroundStyle(.secondary)
                                         .layoutPriority(1).help(plan)
@@ -165,11 +174,11 @@ private struct ProfileSettingsRow: View {
                         }
                         Spacer()
                         if isActive {
-                            Label("Active", systemImage: "checkmark").foregroundStyle(.tint)
+                            Label("Selected", systemImage: "checkmark").foregroundStyle(.tint)
                         } else if canSwitch {
                             Text(summary).font(.callout).monospacedDigit().foregroundStyle(.secondary).lineLimit(1).help(summary)
                         } else if profile.status == .active {
-                            Text("Monitoring").font(.callout).foregroundStyle(.secondary)
+                            Text(linked ? "Linked" : "Monitoring").font(.callout).foregroundStyle(.secondary)
                         } else {
                             StatusPill(status: profile.status)
                         }
@@ -183,9 +192,9 @@ private struct ProfileSettingsRow: View {
                 }
             }
             if isExpanded {
-                if desktopEnabled {
-                    Button(linked ? "Remove Desktop access" : "Link Desktop access…", action: manageAccess)
-                        .disabled(linking || (!linked && (profile.status != .active || profile.email == nil)))
+                if linked {
+                    Button("Remove Desktop access", action: manageAccess)
+                        .disabled(locked)
                 }
                 if !summary.isEmpty { Text(summary).monospacedDigit().foregroundStyle(.secondary) }
                 Divider()
@@ -248,6 +257,7 @@ private struct ProfileSettingsRow: View {
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
+                .disabled(locked)
             }
         }
         .animation(reducedMotion ? nil : LigentsMotion.reveal, value: isExpanded)
